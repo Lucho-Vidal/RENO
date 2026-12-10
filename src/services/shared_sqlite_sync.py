@@ -123,11 +123,25 @@ class SharedSQLiteSyncEngine:
         self.shared_path = str(shared_path).strip() if shared_path else ""
         self._lock = threading.Lock()
 
-    def _resolver_ruta(self, path: str | Path | None = None) -> Path:
-        raw = str(path if path is not None else self.shared_path).strip()
+    @staticmethod
+    def normalizar_ruta_compartida(path: str | Path | None) -> Path:
+        """Normaliza la ruta compartida; si apunta a una carpeta, agrega 'reno_shared.sqlite'."""
+        raw = str(path or "").strip()
         if not raw:
             raise ValueError("No se especificó la ruta de la base SQLite compartida.")
-        return Path(raw)
+        termina_sep = raw.endswith(("/", "\\"))
+        ruta = Path(raw)
+        try:
+            es_dir = termina_sep or (ruta.exists() and ruta.is_dir())
+        except OSError:
+            es_dir = termina_sep
+        if es_dir:
+            return ruta / "reno_shared.sqlite"
+        return ruta
+
+    def _resolver_ruta(self, path: str | Path | None = None) -> Path:
+        raw = path if path is not None else self.shared_path
+        return self.normalizar_ruta_compartida(raw)
 
     @staticmethod
     def _with_retry(fn: Callable[[], T]) -> T:
@@ -161,9 +175,7 @@ class SharedSQLiteSyncEngine:
         PROHIBICIÓN ESTRICTA DE WAL: fuerza ``journal_mode = DELETE``,
         ``synchronous = FULL`` y ``busy_timeout = 30000``.
         """
-        ruta = Path(str(path).strip())
-        if not str(ruta):
-            raise ValueError("Ruta compartida vacía.")
+        ruta = SharedSQLiteSyncEngine.normalizar_ruta_compartida(path)
 
         conn = sqlite3.connect(
             str(ruta),
@@ -197,7 +209,13 @@ class SharedSQLiteSyncEngine:
         if not raw:
             return False, "Debe especificar una ruta válida para la base de datos compartida."
 
-        ruta = Path(raw)
+        ruta_original = Path(raw)
+        try:
+            era_carpeta = raw.endswith(("/", "\\")) or (ruta_original.exists() and ruta_original.is_dir())
+        except OSError:
+            era_carpeta = raw.endswith(("/", "\\"))
+
+        ruta = cls.normalizar_ruta_compartida(raw)
         carpeta = ruta.parent
         if not str(carpeta) or not carpeta.exists():
             return False, f"La carpeta destino no es accesible o no existe:\n{carpeta}"
@@ -222,7 +240,7 @@ class SharedSQLiteSyncEngine:
                 return False, f"No se pudo eliminar archivo temporal de prueba: {ex_del}"
 
         # 2. Si el archivo ya existe y no está vacío, validar journal_mode y quick_check
-        if ruta.exists() and ruta.stat().st_size > 0:
+        if ruta.exists() and ruta.is_file() and ruta.stat().st_size > 0:
             def _check_db() -> tuple[str, str]:
                 conn = cls.get_shared_connection(ruta)
                 try:
@@ -249,6 +267,12 @@ class SharedSQLiteSyncEngine:
             return (
                 True,
                 f"Conexión exitosa. Permisos OK, journal_mode={jm.upper()}, synchronous=FULL, quick_check=OK.",
+            )
+
+        if era_carpeta:
+            return (
+                True,
+                f"Carpeta accesible con permisos de escritura. Se usará el archivo '{ruta.name}' dentro de esa carpeta y se creará automáticamente al sincronizar.",
             )
 
         return (
@@ -318,6 +342,14 @@ class SharedSQLiteSyncEngine:
                     except Exception:
                         continue
 
+        total_filas_init = sum(len(filas) for _, filas in datos_iniciales.values())
+        logger.info(
+            "Inicializando base compartida en %s (%d tablas, %d registros iniciales)...",
+            ruta_compartida,
+            len(datos_iniciales),
+            total_filas_init,
+        )
+
         def _crear_compartida() -> None:
             conn = self.get_shared_connection(ruta_compartida)
             try:
@@ -349,8 +381,53 @@ class SharedSQLiteSyncEngine:
                 conn.close()
 
         self._with_retry(_crear_compartida)
-        logger.info("Base compartida inicializada en %s (journal_mode=DELETE, synchronous=FULL).", ruta_compartida)
+        logger.info(
+            "Base compartida inicializada en %s (%d registros, journal_mode=DELETE, synchronous=FULL).",
+            ruta_compartida,
+            total_filas_init,
+        )
         return True
+
+    def _marcar_outbox_tras_bootstrap(self, max_outbox_id: int, modo_anillo: bool) -> int:
+        """Marca como entregados a SMB los ítems previos al bootstrap (ya clonados en la base compartida)."""
+        if max_outbox_id <= 0:
+            return 0
+        with self.db.write_transaction() as lconn:
+            if modo_anillo:
+                cur = lconn.execute(
+                    """UPDATE sync_outbox
+                       SET synced_smb = 1, ultimo_error = NULL
+                       WHERE id <= ?
+                         AND COALESCE(estado, 'PENDIENTE') != 'SINCRONIZADO'
+                         AND COALESCE(synced_smb, 0) = 0;""",
+                    (max_outbox_id,),
+                )
+            else:
+                cur = lconn.execute(
+                    """DELETE FROM sync_outbox
+                       WHERE id <= ?
+                         AND COALESCE(estado, 'PENDIENTE') != 'SINCRONIZADO';""",
+                    (max_outbox_id,),
+                )
+            afectados = int(cur.rowcount or 0)
+
+            for tabla, _, _, _ in TABLAS_SINCRONIZABLES:
+                try:
+                    lconn.execute(f"UPDATE {tabla} SET sync_status = 'synced' WHERE sync_status = 'pending';")
+                except Exception:
+                    pass
+
+            # Evitar un pull masivo redundante de los mismos datos recién clonados
+            row_ts = lconn.execute(
+                "SELECT valor FROM configuracion WHERE clave = ?;",
+                (self.CLAVE_LAST_PULL,),
+            ).fetchone()
+            if not (row_ts and str(row_ts[0] or "").strip()):
+                lconn.execute(
+                    "INSERT OR REPLACE INTO configuracion(clave, valor) VALUES (?, ?);",
+                    (self.CLAVE_LAST_PULL, datetime.now().strftime("%Y-%m-%d %H:%M:%S")),
+                )
+        return afectados
 
     def push_changes(
         self,
@@ -359,9 +436,24 @@ class SharedSQLiteSyncEngine:
     ) -> int:
         """Envía los cambios pendientes de ``sync_outbox`` hacia la base SQLite compartida."""
         ruta_compartida = self._resolver_ruta(shared_path)
-        self.bootstrap_shared_database(ruta_compartida)
+
+        # Capturar el ID máximo de outbox antes de un posible bootstrap inicial
+        max_outbox_id = 0
+        try:
+            with self.db.read_connection() as lconn:
+                row_max = lconn.execute("SELECT COALESCE(MAX(id), 0) FROM sync_outbox;").fetchone()
+                max_outbox_id = int(row_max[0]) if row_max else 0
+        except Exception:
+            max_outbox_id = 0
 
         enviados = 0
+        if self.bootstrap_shared_database(ruta_compartida):
+            enviados += self._marcar_outbox_tras_bootstrap(max_outbox_id, modo_anillo=modo_anillo)
+            logger.info(
+                "Bootstrap SMB completado: %d registros pendientes de outbox marcados como sincronizados en SMB.",
+                enviados,
+            )
+
         for _ in range(100):
             pendientes = self.outbox.obtener_pendientes(
                 limite=200,
@@ -405,6 +497,7 @@ class SharedSQLiteSyncEngine:
                 conn = self.get_shared_connection(ruta_compartida)
                 try:
                     cols_cache: dict[str, list[str]] = {}
+                    conn.execute("PRAGMA foreign_keys = OFF;")
                     conn.execute("BEGIN IMMEDIATE;")
                     for outbox_id, tabla, reg_pk, op, pl in payloads_preparados:
                         meta = TABLAS_META_MAP.get(tabla)

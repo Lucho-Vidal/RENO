@@ -518,7 +518,7 @@ class MainWindow(QMainWindow):
         btn_sync = QPushButton("🔄 Sincronizar")
         btn_sync.setFixedHeight(22)
         btn_sync.setObjectName("btnSecondary")
-        btn_sync.clicked.connect(self.sincronizar_ahora)
+        btn_sync.clicked.connect(lambda: self.sincronizar_ahora(forzar_todo=False, ignorar_cooldown=True))
         self.status_bar.addPermanentWidget(btn_sync)
 
     def _reconstruir_ui_sesion(self) -> None:
@@ -540,7 +540,7 @@ class MainWindow(QMainWindow):
         # Timer auxiliar de sincronización (delega en sync_worker)
         self.timer_sync = QTimer(self)
         self.timer_sync.setInterval(120 * 1000)
-        self.timer_sync.timeout.connect(self.sincronizar_ahora)
+        self.timer_sync.timeout.connect(lambda: self.sincronizar_ahora(forzar_todo=False, ignorar_cooldown=False))
         self.timer_sync.start()
 
         # Timer de verificación de inactividad cada 30s
@@ -899,9 +899,12 @@ class MainWindow(QMainWindow):
         """Manejador para el clic en la tarjeta KPI 'SIN REVISAR' del dashboard."""
         self._mostrar_nuevos_registros()
 
-    def sincronizar_ahora(self, forzar_todo: bool = False) -> None:
+    def sincronizar_ahora(self, forzar_todo: bool = False, ignorar_cooldown: bool = False) -> None:
         if hasattr(self, "sync_worker") and self.sync_worker is not None:
-            self.sync_worker.trigger_sync(forzar_todo=forzar_todo)
+            self.sync_worker.trigger_sync(
+                forzar_todo=forzar_todo,
+                ignorar_cooldown=ignorar_cooldown or forzar_todo,
+            )
             return
         self._actualizar_badge_sync()
 
@@ -1008,6 +1011,9 @@ class MainWindow(QMainWindow):
 
     def _actualizar_badge_sync(self, sincronizado: bool = False, error: bool = False) -> None:
         if hasattr(self, "sync_service") and self.sync_service is not None:
+            if self.sync_service.is_syncing() and not error and not sincronizado:
+                self._on_sync_started()
+                return
             estado = self.sync_service.get_estado_sincronizacion()
             if error:
                 estado["conectado"] = False
@@ -1025,16 +1031,18 @@ class MainWindow(QMainWindow):
             return
         dlg = SincronizacionConfigDialog(
             sync_service=self.sync_service,
-            on_trigger_sync=self.sincronizar_ahora,
+            on_trigger_sync=lambda forzar: self.sincronizar_ahora(forzar_todo=forzar, ignorar_cooldown=True),
             on_abrir_supabase_avanzado=self._abrir_config_sistema_dialog,
             parent=self,
         )
 
         def _al_guardar(cfg: dict) -> None:
+            if hasattr(self, "sync_service") and self.sync_service is not None:
+                self.sync_service.resetear_circuit_breaker()
             if hasattr(self, "sync_worker") and self.sync_worker is not None:
                 self.sync_worker.set_interval(int(cfg.get("sync_interval_sec") or 45))
                 self.sync_worker.set_auto_enabled(bool(cfg.get("sync_auto_enabled", True)))
-                self.sync_worker.trigger_sync(forzar_todo=False)
+                self.sync_worker.trigger_sync(forzar_todo=False, ignorar_cooldown=True)
             self._actualizar_badge_sync()
 
         dlg.configuracion_guardada.connect(_al_guardar)

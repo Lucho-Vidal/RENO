@@ -33,6 +33,7 @@ class SyncBackgroundWorker(QThread):
         self._stop_requested = False
         self._trigger_requested = False
         self._force_full_requested = False
+        self._ignore_cooldown_requested = False
         self._mutex = QMutex()
         self._cond = QWaitCondition()
 
@@ -46,12 +47,14 @@ class SyncBackgroundWorker(QThread):
             self._auto_enabled = bool(enabled)
             self._cond.wakeAll()
 
-    def trigger_sync(self, forzar_todo: bool = False) -> None:
+    def trigger_sync(self, forzar_todo: bool = False, ignorar_cooldown: bool = False) -> None:
         """Despierta el hilo para ejecutar una sincronización inmediata."""
         with QMutexLocker(self._mutex):
             self._trigger_requested = True
             if forzar_todo:
                 self._force_full_requested = True
+            if ignorar_cooldown or forzar_todo:
+                self._ignore_cooldown_requested = True
             self._cond.wakeAll()
 
     def stop(self) -> None:
@@ -60,7 +63,7 @@ class SyncBackgroundWorker(QThread):
             self._stop_requested = True
             self._cond.wakeAll()
 
-    def _ejecutar_ciclo(self, forzar_todo: bool = False) -> None:
+    def _ejecutar_ciclo(self, forzar_todo: bool = False, ignorar_cooldown: bool = False) -> None:
         try:
             estado_inicial = self.sync_service.get_estado_sincronizacion()
             if estado_inicial.get("modo") == MODO_LOCAL:
@@ -68,7 +71,10 @@ class SyncBackgroundWorker(QThread):
                 return
 
             self.sync_started.emit()
-            res = self.sync_service.sincronizar_pendientes(forzar_todo=forzar_todo)
+            res = self.sync_service.sincronizar_pendientes(
+                forzar_todo=forzar_todo,
+                ignorar_cooldown=ignorar_cooldown,
+            )
             self.sync_finished.emit(res)
             self.status_updated.emit(res)
         except Exception as ex:
@@ -82,7 +88,15 @@ class SyncBackgroundWorker(QThread):
     def run(self) -> None:
         # Emitir estado inicial inmediatamente al arrancar
         try:
-            self.status_updated.emit(self.sync_service.get_estado_sincronizacion())
+            estado_ini = self.sync_service.get_estado_sincronizacion()
+            logger.info(
+                "SyncBackgroundWorker iniciado (modo=%s, auto=%s, intervalo=%ds, pendientes=%d).",
+                estado_ini.get("modo"),
+                self._auto_enabled,
+                self._interval_sec,
+                estado_ini.get("pendientes", 0),
+            )
+            self.status_updated.emit(estado_ini)
         except Exception:
             pass
 
@@ -93,11 +107,13 @@ class SyncBackgroundWorker(QThread):
 
                 debe_ejecutar = self._trigger_requested or self._auto_enabled
                 forzar = self._force_full_requested
+                ignorar_cd = self._ignore_cooldown_requested
                 self._trigger_requested = False
                 self._force_full_requested = False
+                self._ignore_cooldown_requested = False
 
             if debe_ejecutar and not self._stop_requested:
-                self._ejecutar_ciclo(forzar_todo=forzar)
+                self._ejecutar_ciclo(forzar_todo=forzar, ignorar_cooldown=ignorar_cd)
 
             with QMutexLocker(self._mutex):
                 if self._stop_requested:

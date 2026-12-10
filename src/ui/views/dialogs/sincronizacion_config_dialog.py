@@ -301,9 +301,18 @@ class SincronizacionConfigDialog(BaseDialog):
     def _construir_config_actualizada(self) -> dict[str, Any]:
         cfg = cargar_configuracion_app()
         modo = self._modo_seleccionado()
+        raw_shared = self.txt_shared_path.text().strip()
+        if raw_shared:
+            try:
+                norm_shared = str(SharedSQLiteSyncEngine.normalizar_ruta_compartida(raw_shared))
+                if norm_shared != raw_shared:
+                    raw_shared = norm_shared
+                    self.txt_shared_path.setText(raw_shared)
+            except Exception:
+                pass
         cfg["sync_mode"] = modo
         cfg["sync_ring_primary"] = str(self.combo_ring_primary.currentData() or MODO_SHARED_SQLITE)
-        cfg["shared_sqlite_path"] = self.txt_shared_path.text().strip()
+        cfg["shared_sqlite_path"] = raw_shared
         cfg["supabase_url"] = self.txt_supa_url.text().strip().rstrip("/")
         cfg["supabase_anon_key"] = self.txt_supa_key.text().strip()
         cfg["sync_auto_enabled"] = self.chk_auto_sync.isChecked()
@@ -342,7 +351,15 @@ class SincronizacionConfigDialog(BaseDialog):
         if not self._validar_antes_de_guardar():
             return
         cfg = self._construir_config_actualizada()
-        guardar_configuracion_app(cfg)
+        if not guardar_configuracion_app(cfg):
+            QMessageBox.warning(
+                self,
+                "Error al Guardar",
+                "No se pudo guardar reno_config.json. Verificá permisos de escritura en la carpeta de la aplicación.",
+            )
+            return
+        if self.sync_service is not None:
+            self.sync_service.resetear_circuit_breaker()
         self.configuracion_guardada.emit(cfg)
 
         if self._on_trigger_sync is not None:
@@ -354,7 +371,7 @@ class SincronizacionConfigDialog(BaseDialog):
                 "Podés seguir operando normalmente; el estado se actualizará en la barra inferior.",
             )
         elif self.sync_service is not None:
-            res = self.sync_service.sincronizar_pendientes(forzar_todo=True)
+            res = self.sync_service.sincronizar_pendientes(forzar_todo=True, ignorar_cooldown=True)
             if res.get("ok"):
                 QMessageBox.information(
                     self,
@@ -372,6 +389,14 @@ class SincronizacionConfigDialog(BaseDialog):
         if not self._validar_antes_de_guardar():
             return
         cfg = self._construir_config_actualizada()
-        guardar_configuracion_app(cfg)
+        if not guardar_configuracion_app(cfg):
+            QMessageBox.warning(
+                self,
+                "Error al Guardar",
+                "No se pudo guardar reno_config.json. Verificá permisos de escritura en la carpeta de la aplicación.",
+            )
+            return
+        if self.sync_service is not None:
+            self.sync_service.resetear_circuit_breaker()
         self.configuracion_guardada.emit(cfg)
         self.accept()
