@@ -270,8 +270,9 @@ class OutboxQueue:
             ("novedades", "id"),
             ("novedad_reemplazos", "id"),
             ("cambios_turno", "id"),
-            ("ciclo_jornadas", "id"),
+            ("ciclo_jornadas", "legajo,fecha"),
             ("tren_paradas", "id"),
+            ("tren_enlaces", "nro_tren,itinerario,regimen"),
             ("ordenamientos", "id"),
             ("ordenamiento_tramos", "id"),
             ("auditoria", "id"),
@@ -283,11 +284,18 @@ class OutboxQueue:
                     filas = conn.execute(f"SELECT * FROM {t};").fetchall()
                 except Exception:
                     continue
+                pk_cols = [c.strip() for c in pk.split(",") if c.strip()]
                 for f in filas:
                     d = dict(f)
-                    val_pk = str(d.get(pk, d.get("id", "")))
-                    if not val_pk or val_pk == "None":
-                        continue
+                    if len(pk_cols) > 1:
+                        vals_pk = [str(d.get(c, "")) for c in pk_cols]
+                        if any(v == "" or v == "None" for v in vals_pk):
+                            continue
+                        val_pk = "_".join(vals_pk)
+                    else:
+                        val_pk = str(d.get(pk, d.get("id", "")))
+                        if not val_pk or val_pk == "None":
+                            continue
                     conn.execute(
                         """INSERT INTO sync_outbox (tabla, registro_pk, operacion, payload_json, creado_en, synced_smb, synced_supabase)
                            VALUES (?, ?, 'UPSERT', ?, datetime('now', 'localtime'), 0, 0)

@@ -5808,6 +5808,22 @@ class RecordsService:
                                updated_at = datetime('now', 'localtime');""",
                         enlaces_rows,
                     )
+                    ahora_en = self.db.now()
+                    for nt_e, itin_e, reg_e, sc_e, hs_e in enlaces_rows:
+                        self._enqueue_sync(
+                            conn,
+                            "tren_enlaces",
+                            f"{nt_e}_{itin_e}_{reg_e}",
+                            "UPSERT",
+                            {
+                                "nro_tren": nt_e,
+                                "itinerario": itin_e,
+                                "regimen": reg_e,
+                                "sigue_con": sc_e,
+                                "hora_sale": hs_e,
+                                "updated_at": ahora_en,
+                            },
+                        )
 
             insertados = len(to_insert)
             self._audit(

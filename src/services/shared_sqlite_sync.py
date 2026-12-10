@@ -50,6 +50,7 @@ TABLAS_SINCRONIZABLES: tuple[tuple[str, tuple[str, ...], str, bool], ...] = (
     ("turnos_itinerario", ("id",), "updated_at", True),
     ("turnos_vueltas", ("id",), "updated_at", True),
     ("tren_paradas", ("id",), "updated_at", True),
+    ("tren_enlaces", ("nro_tren", "itinerario", "regimen"), "updated_at", False),
     ("ordenamientos", ("id",), "updated_at", True),
     ("ordenamiento_tramos", ("id",), "updated_at", True),
     ("via_sectores", ("codigo",), "updated_at", False),

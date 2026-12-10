@@ -116,7 +116,15 @@ class AcercaDialog(BaseDialog):
             .badge { background-color: #E0F2FE; color: #0369A1; padding: 2px 6px; border-radius: 4px; font-weight: bold; }
         </style>
 
-        <h3>Versión 2.1.1 <span class="badge">ACTUAL</span></h3>
+        <h3>Versión 2.2.0 <span class="badge">ACTUAL</span></h3>
+        <h4>Sábana Descendente y Ascendente (PC) y Sincronización Completa de Enlaces:</h4>
+        <ul>
+            <li><b>Sábana Descendente y Ascendente en Buscador de Turnos:</b> Dos nuevas sub-pestañas ordenadas cronológicamente por horario en Plaza Constitución (<code>PC</code>) con bloques <b>CONDUCTOR</b> (celeste) y <b>GUARDA</b> (durazno), incluyendo todos los turnos del tren (A Cargo, Releva y Pasajero, incluso en tramos intermedios) con cobertura en vivo y exportación a Excel.</li>
+            <li><b>Carga Liviana sin Bloqueos:</b> Modo <b>En Vivo (-1h / +4h)</b> auto-actualizable cada minuto y modo <b>Día Completo con scroll progresivo</b> por bloques de 60 filas.</li>
+            <li><b>Enlaces de Formación (<code>Sigue con</code> / <code>Sale</code>):</b> Captura automática dinámica desde cuadros horarios SOFSE en la tabla <code>tren_enlaces</code> con sincronización completa por Red Compartida (SMB) y Supabase (<code>reno_tren_enlaces</code>).</li>
+        </ul>
+
+        <h3>Versión 2.1.1</h3>
         <h4>Inspector de Cola de Sincronización, Estabilidad Anillo y Cierre Limpio:</h4>
         <ul>
             <li><b>Tabla de Cola Pendiente (<code>sync_outbox</code>):</b> Nueva pestaña dentro de Configuración de Sincronización con resumen agrupado por tabla/operación, detalle filtrable por canal (SMB / Supabase) o error, reintento de errores, purga de entregados y descarte controlado.</li>

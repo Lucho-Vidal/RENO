@@ -137,6 +137,7 @@ class SupabaseSyncEngine:
             ("reno_auditoria", "id=gte.0"),
             ("reno_ordenamiento_tramos", "id=gte.0"),
             ("reno_ordenamientos", "id=gte.0"),
+            ("reno_tren_enlaces", "id=gte.0"),
             ("reno_tren_paradas", "id=gte.0"),
             ("reno_ciclo_jornadas", "id=gte.0"),
             ("reno_cambios_turno", "id=gte.0"),
@@ -222,6 +223,7 @@ class SupabaseSyncEngine:
                     "cambios_turno": ("reno_cambios_turno", "id"),
                     "ciclo_jornadas": ("reno_ciclo_jornadas", "legajo,fecha"),
                     "tren_paradas": ("reno_tren_paradas", "id"),
+                    "tren_enlaces": ("reno_tren_enlaces", "nro_tren,itinerario,regimen"),
                     "ordenamientos": ("reno_ordenamientos", "id"),
                     "ordenamiento_tramos": ("reno_ordenamiento_tramos", "id"),
                     "auditoria": ("reno_auditoria", "id"),
@@ -231,7 +233,7 @@ class SupabaseSyncEngine:
                     "dotaciones", "tipos_novedad", "personal_estacion", "destinatarios_informe",
                     "destinatarios_ordenamiento",
                     "roles", "usuarios", "empleados", "novedades", "novedad_reemplazos",
-                    "cambios_turno", "ciclo_jornadas", "tren_paradas", "ordenamientos",
+                    "cambios_turno", "ciclo_jornadas", "tren_paradas", "tren_enlaces", "ordenamientos",
                     "ordenamiento_tramos", "auditoria"
                 ]
 
@@ -390,8 +392,8 @@ class SupabaseSyncEngine:
                         p_limpio.pop("sync_status", None)
                         p_limpio.pop("tramos_count", None)
 
-                        # En tablas donde la clave remota de conflicto no es id (nombre, username, legajo+fecha), evitar colisiones de pkey
-                        if t in ("tipos_novedad", "roles", "usuarios", "ciclo_jornadas"):
+                        # En tablas donde la clave remota de conflicto no es id (nombre, username, legajo+fecha, etc.), evitar colisiones de pkey
+                        if t in ("tipos_novedad", "roles", "usuarios", "ciclo_jornadas", "tren_enlaces"):
                             p_limpio.pop("id", None)
 
                         for col_f in ("fecha_inicio", "fecha_fin", "fecha_cambio", "fecha"):
@@ -550,6 +552,7 @@ class SupabaseSyncEngine:
                 ("reno_novedad_reemplazos", "novedad_reemplazos", "id"),
                 ("reno_cambios_turno", "cambios_turno", "id"),
                 ("reno_ciclo_jornadas", "ciclo_jornadas", "legajo,fecha"),
+                ("reno_tren_enlaces", "tren_enlaces", "nro_tren,itinerario,regimen"),
             ]
 
             errores_pull = 0
