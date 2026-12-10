@@ -962,4 +962,191 @@ class ExcelService:
         wb.save(out_file)
         return str(out_file)
 
+    def export_sabana_pc(
+        self,
+        filas_desc: Optional[List[Dict[str, Any]]] = None,
+        filas_asc: Optional[List[Dict[str, Any]]] = None,
+        fecha_iso: str = "",
+        tipo_dia: str = "",
+        output_path: str = "",
+    ) -> str:
+        """Exporta Sábana Descendente (Llegadas a PC) y/o Ascendente (Salidas de PC) a Excel con formato agrupado."""
+        out_file = Path(output_path)
+        out_file.parent.mkdir(parents=True, exist_ok=True)
+
+        wb = openpyxl.Workbook()
+        primera_hoja = True
+
+        fill_tren = PatternFill(start_color="F1F5F9", end_color="F1F5F9", fill_type="solid")
+        fill_cond_hdr = PatternFill(start_color="B4D2F0", end_color="B4D2F0", fill_type="solid")
+        fill_cond_row = PatternFill(start_color="DCEBFA", end_color="DCEBFA", fill_type="solid")
+        fill_gda_hdr = PatternFill(start_color="F9D5B5", end_color="F9D5B5", fill_type="solid")
+        fill_gda_row = PatternFill(start_color="FDEBD9", end_color="FDEBD9", fill_type="solid")
+        fill_alerta_desc = PatternFill(start_color="FEE2E2", end_color="FEE2E2", fill_type="solid")
+        fill_alerta_rel = PatternFill(start_color="DCFCE7", end_color="DCFCE7", fill_type="solid")
+        fill_alerta_cam = PatternFill(start_color="DBEAFE", end_color="DBEAFE", fill_type="solid")
+
+        font_hdr = Font(name="Calibri", size=10, bold=True, color="0F172A")
+        font_cell = Font(name="Calibri", size=10, color="111827")
+        font_bold = Font(name="Calibri", size=10, bold=True, color="0F172A")
+        align_c = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        align_l = Alignment(horizontal="left", vertical="center", wrap_text=True)
+        thin = Side(border_style="thin", color="94A3B8")
+        med = Side(border_style="medium", color="1E3A8A")
+
+        def _poblar_hoja(ws: Any, titulo: str, filas: List[Dict[str, Any]], sentido: str) -> None:
+            ws.title = titulo
+            ws["A1"] = f"RENO — {titulo}  |  Fecha: {fecha_iso or '-'}  |  Servicio: {tipo_dia or '-'}"
+            ws["A1"].font = Font(name="Calibri", size=12, bold=True, color="1E3A8A")
+
+            if sentido == "DESC":
+                # Cols 1..4: TREN, DESDE, HASTA, LLEGA
+                # Cols 5..11: CONDUCTOR (TURNO, Vuelta, Conductor, Cond., SALE, Hora, Observación)
+                # Cols 12..18: GUARDA (TURNO, Vuelta, Guarda, Cond., SALE, Hora, Observación)
+                total_cols = 18
+                ws.merge_cells("A1:R1")
+                ws.merge_cells("A2:D2")
+                ws["A2"] = "TREN (LLEGADAS A PC)"
+                ws.merge_cells("E2:K2")
+                ws["E2"] = "CONDUCTOR"
+                ws.merge_cells("L2:R2")
+                ws["L2"] = "GUARDA"
+
+                sub_hdrs = [
+                    "TREN", "DESDE", "HASTA", "LLEGA",
+                    "TURNO", "Vuelta", "Conductor", "Cond.", "SALE", "Hora", "Observación",
+                    "TURNO", "Vuelta", "Guarda", "Cond.", "SALE", "Hora", "Observación",
+                ]
+                cond_range = range(5, 12)
+                gda_range = range(12, 19)
+                widths = [9, 8, 8, 8, 12, 7, 22, 9, 12, 8, 26, 12, 7, 22, 9, 12, 8, 26]
+            else:
+                # Cols 1..4: TREN, SALE, Origen, DESTINO
+                # Cols 5..7: PARA TREN, EST., HORA EN
+                # Cols 8..13: CONDUCTOR (TURNO, Vuelta, Conductor, LLEGA CON, Hora, RELEVO)
+                # Cols 14..19: GUARDA (TURNO, Vuelta, Guarda, LLEGA CON, Hora, RELEVO)
+                total_cols = 19
+                ws.merge_cells("A1:S1")
+                ws.merge_cells("A2:D2")
+                ws["A2"] = "TREN (SALIDAS DE PC)"
+                ws.merge_cells("E2:G2")
+                ws["E2"] = "PARA TREN / HORA EN"
+                ws.merge_cells("H2:M2")
+                ws["H2"] = "CONDUCTOR"
+                ws.merge_cells("N2:S2")
+                ws["N2"] = "GUARDA"
+
+                sub_hdrs = [
+                    "TREN", "SALE", "Origen", "DESTINO",
+                    "PARA TREN", "EST.", "HORA EN",
+                    "TURNO", "Vuelta", "Conductor", "LLEGA CON", "Hora", "RELEVO",
+                    "TURNO", "Vuelta", "Guarda", "LLEGA CON", "Hora", "RELEVO",
+                ]
+                cond_range = range(8, 14)
+                gda_range = range(14, 20)
+                widths = [9, 8, 8, 9, 11, 7, 9, 12, 7, 22, 11, 8, 26, 12, 7, 22, 11, 8, 26]
+
+            for c_i in range(1, total_cols + 1):
+                c2 = ws.cell(2, c_i)
+                c2.font = font_hdr
+                c2.alignment = align_c
+                c2.border = Border(left=thin, right=thin, top=thin, bottom=thin)
+                c2.fill = fill_cond_hdr if c_i in cond_range else (fill_gda_hdr if c_i in gda_range else fill_tren)
+
+                c3 = ws.cell(3, c_i, sub_hdrs[c_i - 1])
+                c3.font = font_hdr
+                c3.alignment = align_c
+                c3.border = Border(left=thin, right=thin, top=thin, bottom=med)
+                c3.fill = fill_cond_hdr if c_i in cond_range else (fill_gda_hdr if c_i in gda_range else fill_tren)
+
+            ws.row_dimensions[1].height = 24
+            ws.row_dimensions[2].height = 20
+            ws.row_dimensions[3].height = 20
+
+            start_row = 4
+            for idx_f, f in enumerate(filas):
+                r_num = start_row + idx_f
+                if sentido == "DESC":
+                    vals = _sanitizar_fila_excel([
+                        f.get("nro_tren", ""), f.get("desde", ""), f.get("hasta", ""), f.get("hora_tramo") or f.get("hora_pc", ""),
+                        f.get("cond_turno", ""), f.get("cond_vuelta", ""), f.get("cond_nombre", ""),
+                        f.get("cond_condicion", ""), f.get("cond_enlace_tren", ""), f.get("cond_enlace_hora", ""), f.get("cond_obs", ""),
+                        f.get("gda_turno", ""), f.get("gda_vuelta", ""), f.get("gda_nombre", ""),
+                        f.get("gda_condicion", ""), f.get("gda_enlace_tren", ""), f.get("gda_enlace_hora", ""), f.get("gda_obs", ""),
+                    ])
+                    col_cond_nom, col_gda_nom = 7, 14
+                else:
+                    vals = _sanitizar_fila_excel([
+                        f.get("nro_tren", ""), f.get("hora_tramo") or f.get("hora_pc", ""), f.get("desde", ""), f.get("hasta", ""),
+                        f.get("para_tren", ""), f.get("para_est", ""), f.get("para_hora", ""),
+                        f.get("cond_turno", ""), f.get("cond_vuelta", ""), f.get("cond_nombre", ""),
+                        f.get("cond_enlace_tren", ""), f.get("cond_enlace_hora", ""), f.get("cond_obs", ""),
+                        f.get("gda_turno", ""), f.get("gda_vuelta", ""), f.get("gda_nombre", ""),
+                        f.get("gda_enlace_tren", ""), f.get("gda_enlace_hora", ""), f.get("gda_obs", ""),
+                    ])
+                    col_cond_nom, col_gda_nom = 10, 16
+
+                es_fin_tren = (idx_f == len(filas) - 1) or (filas[idx_f + 1].get("nro_tren") != f.get("nro_tren"))
+                b_bot = med if es_fin_tren else thin
+
+                for c_i, val in enumerate(vals, start=1):
+                    cell = ws.cell(r_num, c_i, val)
+                    cell.font = font_bold if c_i == 1 else font_cell
+                    cell.alignment = align_l if c_i in (col_cond_nom, col_gda_nom, total_cols, cond_range.stop - 1) else align_c
+                    cell.border = Border(left=thin, right=thin, top=thin, bottom=b_bot)
+
+                    if c_i in cond_range:
+                        al = f.get("cond_alerta", "")
+                        if c_i == col_cond_nom and al == "DESCUBIERTO":
+                            cell.fill = fill_alerta_desc
+                        elif c_i == col_cond_nom and al == "RELEVO":
+                            cell.fill = fill_alerta_rel
+                        elif c_i == col_cond_nom and al == "CAMBIO":
+                            cell.fill = fill_alerta_cam
+                        else:
+                            cell.fill = fill_cond_row
+                    elif c_i in gda_range:
+                        al = f.get("gda_alerta", "")
+                        if c_i == col_gda_nom and al == "DESCUBIERTO":
+                            cell.fill = fill_alerta_desc
+                        elif c_i == col_gda_nom and al == "RELEVO":
+                            cell.fill = fill_alerta_rel
+                        elif c_i == col_gda_nom and al == "CAMBIO":
+                            cell.fill = fill_alerta_cam
+                        else:
+                            cell.fill = fill_gda_row
+
+            # Combinar verticalmente la columna TREN (col 1) para filas consecutivas del mismo tren
+            if filas:
+                grp_ini = start_row
+                tren_prev = filas[0].get("nro_tren")
+                for idx_f in range(1, len(filas)):
+                    tr_act = filas[idx_f].get("nro_tren")
+                    if tr_act != tren_prev:
+                        grp_fin = start_row + idx_f - 1
+                        if grp_fin > grp_ini:
+                            ws.merge_cells(start_row=grp_ini, start_column=1, end_row=grp_fin, end_column=1)
+                        grp_ini = start_row + idx_f
+                        tren_prev = tr_act
+                grp_fin = start_row + len(filas) - 1
+                if grp_fin > grp_ini:
+                    ws.merge_cells(start_row=grp_ini, start_column=1, end_row=grp_fin, end_column=1)
+
+            ws.freeze_panes = "E4"
+            for idx_w, w in enumerate(widths, start=1):
+                ws.column_dimensions[get_column_letter(idx_w)].width = w
+
+        if filas_desc is not None:
+            ws_d = wb.active if primera_hoja else wb.create_sheet()
+            primera_hoja = False
+            _poblar_hoja(ws_d, "Sábana Descendente (PC)", filas_desc, "DESC")
+
+        if filas_asc is not None:
+            ws_a = wb.active if primera_hoja else wb.create_sheet()
+            primera_hoja = False
+            _poblar_hoja(ws_a, "Sábana Ascendente (PC)", filas_asc, "ASC")
+
+        wb.save(out_file)
+        return str(out_file)
+
 

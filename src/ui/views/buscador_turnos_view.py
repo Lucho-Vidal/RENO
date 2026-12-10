@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
     QStyledItemDelegate,
     QStyleOptionViewItem,
     QTableView,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -36,6 +37,7 @@ from src.core.theme import obtener_tema_visual
 from src.services.excel_service import ExcelService
 from src.services.records_service import RecordsService
 from src.ui.models.base_table_model import BaseTableModel
+from src.ui.views.sabana_pc_view import SabanaPCView
 
 logger = get_logger("BuscadorTurnosView")
 
@@ -188,8 +190,17 @@ class BuscadorTurnosView(QWidget):
         return bool(self.tiene_permiso_fn(permission_code))
 
     def _init_ui(self) -> None:
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(12, 12, 12, 12)
+        root_layout = QVBoxLayout(self)
+        root_layout.setContentsMargins(6, 6, 6, 6)
+        root_layout.setSpacing(6)
+
+        self.subtabs = QTabWidget()
+        self.subtabs.setDocumentMode(True)
+        root_layout.addWidget(self.subtabs)
+
+        tab_buscador = QWidget()
+        layout = QVBoxLayout(tab_buscador)
+        layout.setContentsMargins(8, 8, 8, 8)
         layout.setSpacing(10)
 
         # 1. Barra de Filtros y Búsqueda
@@ -413,8 +424,40 @@ class BuscadorTurnosView(QWidget):
         splitter.setStretchFactor(2, 2)
         layout.addWidget(splitter)
 
+        self.subtabs.addTab(tab_buscador, "🔍 Buscador por Tren / Turno")
+
+        # Sub-pestaña 2: Sábana Descendente (Llegadas a PC)
+        self.tab_sabana_desc = SabanaPCView(
+            self.records_service,
+            self.excel_service,
+            sentido="DESC",
+            checkable_combo_cls=CheckableComboBox,
+            parent=self,
+        )
+        self.tab_sabana_desc.tren_seleccionado.connect(self._buscar_tren_desde_sabana)
+        self.subtabs.addTab(self.tab_sabana_desc, "⬇️ Sábana Descendente (Llegadas a PC)")
+
+        # Sub-pestaña 3: Sábana Ascendente (Salidas de PC)
+        self.tab_sabana_asc = SabanaPCView(
+            self.records_service,
+            self.excel_service,
+            sentido="ASC",
+            checkable_combo_cls=CheckableComboBox,
+            parent=self,
+        )
+        self.tab_sabana_asc.tren_seleccionado.connect(self._buscar_tren_desde_sabana)
+        self.subtabs.addTab(self.tab_sabana_asc, "⬆️ Sábana Ascendente (Salidas de PC)")
+
         # Inicializar selección según fecha actual
         self._on_fecha_changed(self.date_picker.date())
+
+    def _buscar_tren_desde_sabana(self, nro_tren: str) -> None:
+        """Al hacer doble clic en un tren de la sábana, salta al Buscador y lo consulta."""
+        if not nro_tren:
+            return
+        self.subtabs.setCurrentIndex(0)
+        self.txt_criterio.setText(str(nro_tren))
+        self.consultar()
 
     def _on_fecha_changed(self, qdate: QDate) -> None:
         """Preselecciona inteligentemente el tipo de servicio según el día de la semana."""
@@ -429,6 +472,10 @@ class BuscadorTurnosView(QWidget):
     def cargar_itinerarios(self) -> None:
         itis = self.records_service.listar_itinerarios_disponibles()
         self.combo_itinerarios.set_items(itis)
+        if hasattr(self, "tab_sabana_desc"):
+            self.tab_sabana_desc.cargar_itinerarios(itis)
+        if hasattr(self, "tab_sabana_asc"):
+            self.tab_sabana_asc.cargar_itinerarios(itis)
 
     def consultar(self) -> None:
         criterio = self.txt_criterio.text().strip()
@@ -673,3 +720,14 @@ class BuscadorTurnosView(QWidget):
             self.table_turnos.viewport().update()
         if hasattr(self, "table_vueltas") and self.table_vueltas.viewport():
             self.table_vueltas.viewport().update()
+        if hasattr(self, "tab_sabana_desc"):
+            self.tab_sabana_desc.actualizar_tema()
+        if hasattr(self, "tab_sabana_asc"):
+            self.tab_sabana_asc.actualizar_tema()
+
+    def detener_timers(self) -> None:
+        """Detiene los temporizadores de actualización en vivo de las sábanas al cerrar."""
+        if hasattr(self, "tab_sabana_desc"):
+            self.tab_sabana_desc.detener_timers()
+        if hasattr(self, "tab_sabana_asc"):
+            self.tab_sabana_asc.detener_timers()

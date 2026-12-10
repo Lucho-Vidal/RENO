@@ -1359,6 +1359,11 @@ class MainWindow(QMainWindow):
             cancelar_procesos_proxy_activos()
         except Exception:
             pass
+        if hasattr(self, "tab_buscador_turnos") and hasattr(self.tab_buscador_turnos, "detener_timers"):
+            try:
+                self.tab_buscador_turnos.detener_timers()
+            except Exception:
+                pass
         if hasattr(self, "tab_administracion") and hasattr(self.tab_administracion, "cerrar_limpiamente"):
             try:
                 self.tab_administracion.cerrar_limpiamente()

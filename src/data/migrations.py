@@ -333,6 +333,22 @@ def init_database_schema(db: DatabaseManager) -> None:
             CREATE INDEX IF NOT EXISTS idx_tren_paradas_tren ON tren_paradas(nro_tren);
             CREATE INDEX IF NOT EXISTS idx_tren_paradas_itin ON tren_paradas(itinerario);
 
+            -- Enlaces de formación ('Sigue con' / 'Sale') importados desde cuadros horarios SOFSE
+            CREATE TABLE IF NOT EXISTS tren_enlaces (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                nro_tren TEXT NOT NULL,
+                itinerario TEXT NOT NULL DEFAULT '',
+                regimen TEXT NOT NULL DEFAULT 'H',
+                sigue_con TEXT NOT NULL DEFAULT '',
+                hora_sale TEXT NOT NULL DEFAULT '',
+                sync_status TEXT NOT NULL DEFAULT 'pending',
+                created_at TEXT DEFAULT (datetime('now', 'localtime')),
+                updated_at TEXT DEFAULT (datetime('now', 'localtime')),
+                UNIQUE(nro_tren, itinerario, regimen)
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_tren_enlaces_tren ON tren_enlaces(nro_tren);
+
             -- Catálogo de estaciones, siglas y alias operativos
             CREATE TABLE IF NOT EXISTS estaciones (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
