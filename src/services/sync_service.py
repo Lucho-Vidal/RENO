@@ -103,6 +103,10 @@ class SyncService:
         with self._state_lock:
             return self._conectado
 
+    def is_syncing(self) -> bool:
+        """Retorna True si hay un ciclo de sincronización actualmente en ejecución."""
+        return self._lock.locked()
+
     def contar_pendientes(self, canal: str | None = None) -> int:
         try:
             return self.outbox.contar_pendientes(canal=canal)
@@ -188,11 +192,25 @@ class SyncService:
         engine_smb = self._obtener_engine_shared(cfg) if has_smb else None
         engine_sb = self._obtener_engine_supabase(cfg) if has_sb else None
 
+        logger.info(
+            "Iniciando ciclo Anillo (orden=%s, smb=%s, supabase=%s, pendientes=%d).",
+            orden,
+            str(cfg.get("shared_sqlite_path") or "-") if has_smb else "no",
+            "sí" if has_sb else "no",
+            self.contar_pendientes(),
+        )
+
         for idx, canal in enumerate(orden):
             if self._en_cooldown(canal, ignorar_cooldown):
                 resultados_canal[canal] = False
                 with self._state_lock:
+                    restante = max(0.0, self._cooldown_hasta.get(canal, 0.0) - time.monotonic())
                     errores_canal[canal] = self._canal_error.get(canal) or "En pausa temporal (circuit breaker)"
+                logger.info(
+                    "Canal '%s' omitido por circuit breaker (restan %.0fs).",
+                    canal,
+                    restante,
+                )
                 continue
             try:
                 if canal == "smb" and engine_smb is not None:
@@ -211,6 +229,12 @@ class SyncService:
                 recibidos_total += rec
                 resultados_canal[canal] = True
                 self._registrar_exito_canal(canal)
+                logger.info(
+                    "Canal '%s' sincronizado OK (enviados=%d, recibidos=%d).",
+                    canal,
+                    env,
+                    rec,
+                )
 
                 # Si el canal secundario trajo registros puenteados para el primario y el primario está sano,
                 # cerrar el anillo con un push rápido al primario en el mismo ciclo.
@@ -289,6 +313,7 @@ class SyncService:
     ) -> dict[str, Any]:
         """Ejecuta un ciclo de sincronización seguro sin lanzar excepciones fatales."""
         if not self._lock.acquire(blocking=False):
+            logger.info("Ciclo de sincronización omitido: ya hay otro ciclo en curso.")
             return self.get_estado_sincronizacion()
 
         try:
@@ -297,7 +322,8 @@ class SyncService:
 
             if forzar_todo and modo != MODO_LOCAL:
                 try:
-                    self.outbox.forzar_resincronizacion_total()
+                    total_enc = self.outbox.forzar_resincronizacion_total()
+                    logger.info("Resincronización total encolada: %d registros.", total_enc)
                 except Exception as ex_force:
                     logger.warning("Error al encolar resincronización total: %s", ex_force)
 
@@ -315,6 +341,7 @@ class SyncService:
                 }
 
             if not self.is_configured():
+                logger.warning("Sincronización (%s) omitida: ruta o credenciales no configuradas.", modo)
                 with self._state_lock:
                     self._conectado = False
                     self._degradado = False

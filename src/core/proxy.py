@@ -9,6 +9,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -16,6 +17,28 @@ from pathlib import Path
 from typing import Any, Callable
 
 logger = logging.getLogger("reno.proxy")
+
+_PROCESOS_PROXY_LOCK = threading.Lock()
+_PROCESOS_PROXY_ACTIVOS: set[subprocess.Popen[Any]] = set()
+
+
+def cancelar_procesos_proxy_activos() -> int:
+    """Termina inmediatamente cualquier subproceso auxiliar (ej. powershell.exe) activo del proxy."""
+    with _PROCESOS_PROXY_LOCK:
+        activos = list(_PROCESOS_PROXY_ACTIVOS)
+    terminados = 0
+    for proc in activos:
+        try:
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=0.5)
+                except Exception:
+                    proc.kill()
+                terminados += 1
+        except Exception:
+            pass
+    return terminados
 
 MODO_DIRECTO = "direct"
 MODO_WINDOWS_SSO = "windows_sso"
@@ -564,23 +587,41 @@ try {
         if not Path(ps_exe).exists():
             ps_exe = "powershell"
 
-        run_kwargs: dict[str, Any] = {
-            "input": json.dumps(cfg_payload),
-            "capture_output": True,
+        popen_kwargs: dict[str, Any] = {
+            "stdin": subprocess.PIPE,
+            "stdout": subprocess.PIPE,
+            "stderr": subprocess.PIPE,
             "text": True,
-            "timeout": timeout_sec + 10,
         }
         if sys.platform == "win32":
-            run_kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
-        proc = subprocess.run(
+        proc = subprocess.Popen(
             [ps_exe, "-NoProfile", "-NonInteractive", "-Command", ps_script],
-            **run_kwargs,
+            **popen_kwargs,
         )
-        if proc.returncode != 0:
-            raise ConnectionError(f"Fallo en PowerShell HttpClient: {proc.stderr.strip()}")
+        with _PROCESOS_PROXY_LOCK:
+            _PROCESOS_PROXY_ACTIVOS.add(proc)
+        try:
+            stdout_raw, stderr_raw = proc.communicate(
+                input=json.dumps(cfg_payload),
+                timeout=timeout_sec + 10,
+            )
+        except subprocess.TimeoutExpired:
+            try:
+                proc.kill()
+                proc.communicate(timeout=2)
+            except Exception:
+                pass
+            raise TimeoutError(f"Timeout en PowerShell HttpClient ({timeout_sec + 10}s)")
+        finally:
+            with _PROCESOS_PROXY_LOCK:
+                _PROCESOS_PROXY_ACTIVOS.discard(proc)
 
-        stdout_txt = proc.stdout.strip()
+        if proc.returncode != 0:
+            raise ConnectionError(f"Fallo en PowerShell HttpClient: {(stderr_raw or '').strip()}")
+
+        stdout_txt = (stdout_raw or "").strip()
         res = json.loads(stdout_txt.splitlines()[-1] if stdout_txt else "{}")
         status = int(res.get("StatusCode", 0))
         body = base64.b64decode(res["BodyB64"]) if res.get("BodyB64") else b""

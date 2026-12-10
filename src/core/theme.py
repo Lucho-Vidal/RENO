@@ -278,6 +278,11 @@ def desvincular_worker_seguro(
                     worker.cancelar()
                 except Exception:
                     pass
+            if cancelar and hasattr(worker, "stop"):
+                try:
+                    worker.stop()
+                except Exception:
+                    pass
             if hasattr(worker, "requestInterruption"):
                 try:
                     worker.requestInterruption()
@@ -322,4 +327,15 @@ def desvincular_worker_seguro(
                 pass
     except Exception as e:
         logger.debug("No se pudo desvincular worker de forma segura: %s", e)
+
+
+def hay_workers_desvinculados_activos() -> bool:
+    """Retorna True si queda algún QThread desvinculado aún ejecutándose en segundo plano."""
+    for worker in list(_WORKERS_DESVINCULADOS):
+        try:
+            if hasattr(worker, "isRunning") and worker.isRunning():
+                return True
+        except Exception:
+            continue
+    return False
 

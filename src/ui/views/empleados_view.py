@@ -108,6 +108,7 @@ class EmpleadosView(QWidget):
         self.btn_remociones = QPushButton("🔄 Remociones")
         self.btn_remociones.setObjectName("btnSecondary")
         self.btn_remociones.setEnabled(puede_admin)
+        self.btn_remociones.clicked.connect(self._abrir_remociones)
         actions_lay.addWidget(self.btn_remociones)
 
         sep2 = QFrame()
@@ -412,14 +413,18 @@ class EmpleadosView(QWidget):
         if not self._puede_administrar():
             QMessageBox.warning(self, "Acceso denegado", "No tiene permisos para administrar remociones.")
             return
-        from src.ui.views.dialogs.remociones_dialogs import RemocionesDialog
+        try:
+            from src.ui.views.dialogs.remociones_dialogs import RemocionesDialog
 
-        dlg = RemocionesDialog(
-            records_service=self.records_service,
-            excel_service=self.excel_service,
-            usuario_actual=self.usuario_actual,
-            parent=self,
-        )
-        dlg.exec()
-        if dlg.hubo_cambios:
-            self.recargar()
+            dlg = RemocionesDialog(
+                records_service=self.records_service,
+                excel_service=self.excel_service,
+                usuario_actual=self.usuario_actual,
+                parent=self,
+            )
+            dlg.exec()
+            if dlg.hubo_cambios:
+                self.recargar()
+        except Exception as exc:
+            logger.exception("Error abriendo diálogo de Remociones: %s", exc)
+            QMessageBox.critical(self, "Error", f"No se pudo abrir Gestión de Remociones:\n{exc}")

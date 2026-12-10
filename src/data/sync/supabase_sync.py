@@ -137,6 +137,7 @@ class SupabaseSyncEngine:
             ("reno_auditoria", "id=gte.0"),
             ("reno_ordenamiento_tramos", "id=gte.0"),
             ("reno_ordenamientos", "id=gte.0"),
+            ("reno_tren_enlaces", "id=gte.0"),
             ("reno_tren_paradas", "id=gte.0"),
             ("reno_ciclo_jornadas", "id=gte.0"),
             ("reno_cambios_turno", "id=gte.0"),
@@ -222,6 +223,7 @@ class SupabaseSyncEngine:
                     "cambios_turno": ("reno_cambios_turno", "id"),
                     "ciclo_jornadas": ("reno_ciclo_jornadas", "legajo,fecha"),
                     "tren_paradas": ("reno_tren_paradas", "id"),
+                    "tren_enlaces": ("reno_tren_enlaces", "nro_tren,itinerario,regimen"),
                     "ordenamientos": ("reno_ordenamientos", "id"),
                     "ordenamiento_tramos": ("reno_ordenamiento_tramos", "id"),
                     "auditoria": ("reno_auditoria", "id"),
@@ -231,12 +233,26 @@ class SupabaseSyncEngine:
                     "dotaciones", "tipos_novedad", "personal_estacion", "destinatarios_informe",
                     "destinatarios_ordenamiento",
                     "roles", "usuarios", "empleados", "novedades", "novedad_reemplazos",
-                    "cambios_turno", "ciclo_jornadas", "tren_paradas", "ordenamientos",
+                    "cambios_turno", "ciclo_jornadas", "tren_paradas", "tren_enlaces", "ordenamientos",
                     "ordenamiento_tramos", "auditoria"
                 ]
 
                 ids_a_eliminar = []
                 registros_sincronizados: list[tuple[str, str]] = []
+
+                # Descartar para el canal Supabase tablas locales/SMB sin equivalente en pks_map
+                # para evitar que bloqueen la cola sync_outbox indefinidamente.
+                tablas_sin_supabase: list[str] = []
+                for t_extra, items_extra in por_tabla.items():
+                    if t_extra not in pks_map:
+                        tablas_sin_supabase.append(f"{t_extra}({len(items_extra)})")
+                        for it_ex in items_extra:
+                            ids_a_eliminar.append(it_ex.id)
+                if tablas_sin_supabase:
+                    logger.info(
+                        "Omitiendo en canal Supabase tablas sin tabla remota mapeada: %s",
+                        ", ".join(tablas_sin_supabase),
+                    )
 
                 for t in orden_tablas:
                     if t not in por_tabla:
@@ -247,10 +263,56 @@ class SupabaseSyncEngine:
                     tabla_remota, pk_col = remota_info
                     items_de_tabla = por_tabla[t]
 
-                    items_validos: list[tuple[int, str, dict[str, Any]]] = []
-                    for item in items_de_tabla:
-                        # 1. Operación DELETE
-                        if item.operacion == "DELETE":
+                    items_delete = [it for it in items_de_tabla if it.operacion == "DELETE"]
+                    items_upsert = [it for it in items_de_tabla if it.operacion != "DELETE"]
+
+                    # 1. Operaciones DELETE (en lote para PK simple; individual si falla o PK compuesta)
+                    if items_delete:
+                        pendientes_del_ind: list[Any] = []
+                        if "," not in pk_col and len(items_delete) > 1:
+                            for idx_chunk in range(0, len(items_delete), 100):
+                                chunk = items_delete[idx_chunk : idx_chunk + 100]
+                                vals_in: list[str] = []
+                                for it_d in chunk:
+                                    raw_v = str(it_d.registro_pk)
+                                    if any(ch in raw_v for ch in (",", "(", ")", '"', " ")):
+                                        raw_v = '"' + raw_v.replace('"', '\\"') + '"'
+                                    vals_in.append(urllib.parse.quote(raw_v, safe=""))
+                                endpoint_del_batch = f"{url_base}/rest/v1/{tabla_remota}?{pk_col}=in.({','.join(vals_in)})"
+                                try:
+                                    status_del, body_del, _ = ejecutar_request_http(
+                                        config=cfg,
+                                        url=endpoint_del_batch,
+                                        method="DELETE",
+                                        headers=headers_base,
+                                        timeout_sec=15,
+                                    )
+                                    if 200 <= status_del < 300 or status_del == 404:
+                                        for it_d in chunk:
+                                            ids_a_eliminar.append(it_d.id)
+                                        enviados += len(chunk)
+                                    else:
+                                        logger.warning(
+                                            "Eliminación en lote de %s falló (status %s): %s. Reintentando individualmente...",
+                                            t,
+                                            status_del,
+                                            body_del.decode("utf-8", "ignore"),
+                                        )
+                                        pendientes_del_ind.extend(chunk)
+                                except (ConnectionError, TimeoutError, OSError) as ex_net:
+                                    if ids_a_eliminar:
+                                        if modo_anillo:
+                                            self.outbox.marcar_entregado_canal(ids_a_eliminar, "supabase")
+                                        else:
+                                            self.outbox.eliminar_procesados(ids_a_eliminar)
+                                    raise ex_net
+                                except Exception as ex_del:
+                                    logger.warning("Error en eliminación en lote de %s: %s", t, ex_del)
+                                    pendientes_del_ind.extend(chunk)
+                        else:
+                            pendientes_del_ind = items_delete
+
+                        for item in pendientes_del_ind:
                             if "," in pk_col and "_" in str(item.registro_pk):
                                 pk_cols = [c.strip() for c in pk_col.split(",")]
                                 pk_vals = str(item.registro_pk).split("_", len(pk_cols) - 1)
@@ -274,10 +336,18 @@ class SupabaseSyncEngine:
                                     enviados += 1
                                 else:
                                     self.outbox.registrar_fallo(item.id, body_del.decode("utf-8", "ignore"))
+                            except (ConnectionError, TimeoutError, OSError) as ex_net:
+                                if ids_a_eliminar:
+                                    if modo_anillo:
+                                        self.outbox.marcar_entregado_canal(ids_a_eliminar, "supabase")
+                                    else:
+                                        self.outbox.eliminar_procesados(ids_a_eliminar)
+                                raise ex_net
                             except Exception as ex_del:
                                 self.outbox.registrar_fallo(item.id, str(ex_del))
-                            continue
 
+                    items_validos: list[tuple[int, str, dict[str, Any]]] = []
+                    for item in items_upsert:
                         # 2. Operaciones INSERT / UPDATE / UPSERT
                         try:
                             p = json.loads(item.payload_json) if item.payload_json else {}
@@ -322,8 +392,8 @@ class SupabaseSyncEngine:
                         p_limpio.pop("sync_status", None)
                         p_limpio.pop("tramos_count", None)
 
-                        # En tablas de catálogo donde la clave remota es nombre o username, evitar colisiones de pkey
-                        if t in ("tipos_novedad", "roles", "usuarios"):
+                        # En tablas donde la clave remota de conflicto no es id (nombre, username, legajo+fecha, etc.), evitar colisiones de pkey
+                        if t in ("tipos_novedad", "roles", "usuarios", "ciclo_jornadas", "tren_enlaces"):
                             p_limpio.pop("id", None)
 
                         for col_f in ("fecha_inicio", "fecha_fin", "fecha_cambio", "fecha"):
@@ -355,13 +425,21 @@ class SupabaseSyncEngine:
                     key_signatures = {frozenset(pl.keys()) for _, _, pl in items_validos}
                     mismo_esquema = len(key_signatures) == 1
 
+                    # Auditoría es append-only en Supabase (sin política UPDATE RLS):
+                    # usar ignore-duplicates (ON CONFLICT DO NOTHING) para evitar error 42501.
+                    prefer_upsert = (
+                        "resolution=ignore-duplicates,return=minimal"
+                        if t == "auditoria"
+                        else "resolution=merge-duplicates,return=minimal"
+                    )
+
                     exito_batch = False
                     if mismo_esquema and len(items_validos) > 1:
                         endpoint = f"{url_base}/rest/v1/{tabla_remota}?on_conflict={pk_col}"
                         batch_payload = [pl for _, _, pl in items_validos]
                         data_bytes = json.dumps(batch_payload, ensure_ascii=False).encode("utf-8")
                         req_hdrs = dict(headers_base)
-                        req_hdrs["Prefer"] = "resolution=merge-duplicates,return=minimal"
+                        req_hdrs["Prefer"] = prefer_upsert
 
                         try:
                             status, body, _ = ejecutar_request_http(
@@ -383,6 +461,13 @@ class SupabaseSyncEngine:
                                     "Envío en lote de %s falló (status %s): %s. Reintentando individualmente...",
                                     t, status, body.decode("utf-8", "ignore")
                                 )
+                        except (ConnectionError, TimeoutError, OSError) as ex_net:
+                            if ids_a_eliminar:
+                                if modo_anillo:
+                                    self.outbox.marcar_entregado_canal(ids_a_eliminar, "supabase")
+                                else:
+                                    self.outbox.eliminar_procesados(ids_a_eliminar)
+                            raise ex_net
                         except Exception as ex:
                             logger.warning("Error en petición de lote %s: %s. Reintentando individualmente...", t, ex)
 
@@ -392,7 +477,7 @@ class SupabaseSyncEngine:
                             item_endpoint = f"{url_base}/rest/v1/{tabla_remota}?on_conflict={pk_col}"
                             item_bytes = json.dumps([pl], ensure_ascii=False).encode("utf-8")
                             req_hdrs = dict(headers_base)
-                            req_hdrs["Prefer"] = "resolution=merge-duplicates,return=minimal"
+                            req_hdrs["Prefer"] = prefer_upsert
 
                             try:
                                 status, body, _ = ejecutar_request_http(
@@ -410,6 +495,13 @@ class SupabaseSyncEngine:
                                 else:
                                     msg_err = body.decode("utf-8", "ignore")
                                     self.outbox.registrar_fallo(outbox_id, msg_err)
+                            except (ConnectionError, TimeoutError, OSError) as ex_net:
+                                if ids_a_eliminar:
+                                    if modo_anillo:
+                                        self.outbox.marcar_entregado_canal(ids_a_eliminar, "supabase")
+                                    else:
+                                        self.outbox.eliminar_procesados(ids_a_eliminar)
+                                raise ex_net
                             except Exception as ex:
                                 self.outbox.registrar_fallo(outbox_id, str(ex))
 
@@ -460,6 +552,7 @@ class SupabaseSyncEngine:
                 ("reno_novedad_reemplazos", "novedad_reemplazos", "id"),
                 ("reno_cambios_turno", "cambios_turno", "id"),
                 ("reno_ciclo_jornadas", "ciclo_jornadas", "legajo,fecha"),
+                ("reno_tren_enlaces", "tren_enlaces", "nro_tren,itinerario,regimen"),
             ]
 
             errores_pull = 0
@@ -574,6 +667,12 @@ class SupabaseSyncEngine:
                         else:
                             errores_pull += 1
                             ultimo_error_pull = ConnectionError(f"HTTP {status} consultando {remota}")
+                    except (ConnectionError, TimeoutError, OSError) as pull_net_ex:
+                        errores_pull += 1
+                        ultimo_error_pull = pull_net_ex
+                        logger.debug("Error de red en pull de %s: %s", remota, pull_net_ex)
+                        if recibidos == 0:
+                            raise pull_net_ex
                     except Exception as pull_ex:
                         errores_pull += 1
                         ultimo_error_pull = pull_ex
