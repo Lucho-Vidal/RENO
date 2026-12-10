@@ -116,7 +116,15 @@ class AcercaDialog(BaseDialog):
             .badge { background-color: #E0F2FE; color: #0369A1; padding: 2px 6px; border-radius: 4px; font-weight: bold; }
         </style>
 
-        <h3>Versión 2.1.0 <span class="badge">ACTUAL</span></h3>
+        <h3>Versión 2.1.1 <span class="badge">ACTUAL</span></h3>
+        <h4>Inspector de Cola de Sincronización, Estabilidad Anillo y Cierre Limpio:</h4>
+        <ul>
+            <li><b>Tabla de Cola Pendiente (<code>sync_outbox</code>):</b> Nueva pestaña dentro de Configuración de Sincronización con resumen agrupado por tabla/operación, detalle filtrable por canal (SMB / Supabase) o error, reintento de errores, purga de entregados y descarte controlado.</li>
+            <li><b>Desbloqueo y Optimización de Sincronización:</b> Normalización automática de ruta de carpeta SMB a <code>reno_shared.sqlite</code>, liquidación inmediata de cola tras bootstrap inicial, <code>DELETE</code> por lotes en Supabase, fail-fast ante cortes de red y descarte automático en Supabase de tablas locales/SMB sin mapeo remoto.</li>
+            <li><b>Cierre Limpio sin Procesos Residuales:</b> Cancelación inmediata de subprocesos proxy (<code>powershell.exe</code>) y desvinculación segura de hilos en segundo plano al cerrar RENO.</li>
+        </ul>
+
+        <h3>Versión 2.1.0</h3>
         <h4>Turnos de Itinerario por Rol, Dotación y Normalización Tolerante:</h4>
         <ul>
             <li><b>Distinción de Rol (Conductor / Guarda):</b> Nuevo campo <code>rol</code> y clave única ampliada <code>(codigo_turno, regimen, itinerario_vigente, deposito_base, rol)</code> en SQLite y Supabase para evitar sobrescrituras entre turnos homónimos.</li>

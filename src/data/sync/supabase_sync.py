@@ -238,6 +238,20 @@ class SupabaseSyncEngine:
                 ids_a_eliminar = []
                 registros_sincronizados: list[tuple[str, str]] = []
 
+                # Descartar para el canal Supabase tablas locales/SMB sin equivalente en pks_map
+                # para evitar que bloqueen la cola sync_outbox indefinidamente.
+                tablas_sin_supabase: list[str] = []
+                for t_extra, items_extra in por_tabla.items():
+                    if t_extra not in pks_map:
+                        tablas_sin_supabase.append(f"{t_extra}({len(items_extra)})")
+                        for it_ex in items_extra:
+                            ids_a_eliminar.append(it_ex.id)
+                if tablas_sin_supabase:
+                    logger.info(
+                        "Omitiendo en canal Supabase tablas sin tabla remota mapeada: %s",
+                        ", ".join(tablas_sin_supabase),
+                    )
+
                 for t in orden_tablas:
                     if t not in por_tabla:
                         continue

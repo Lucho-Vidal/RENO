@@ -6,6 +6,7 @@ from typing import Any, Callable, Optional
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QButtonGroup,
     QCheckBox,
     QComboBox,
@@ -13,6 +14,7 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QGroupBox,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
     QLineEdit,
     QMessageBox,
@@ -20,6 +22,9 @@ from PySide6.QtWidgets import (
     QRadioButton,
     QSizePolicy,
     QSpinBox,
+    QTableWidget,
+    QTableWidgetItem,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -53,20 +58,33 @@ class SincronizacionConfigDialog(BaseDialog):
         self._on_trigger_sync = on_trigger_sync
         self._on_abrir_supabase_avanzado = on_abrir_supabase_avanzado
 
-        self.setWindowTitle("Configuración de Sincronización — RENO")
-        self.resize(780, 620)
-        self.setMinimumSize(680, 500)
+        self.setWindowTitle("Configuración y Cola de Sincronización — RENO")
+        self.resize(980, 680)
+        self.setMinimumSize(760, 540)
 
         self._init_ui()
         self._cargar_config()
+        self._recargar_cola_pendientes()
 
     def _init_ui(self) -> None:
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 16, 16, 16)
-        layout.setSpacing(12)
+        root_layout = QVBoxLayout(self)
+        root_layout.setContentsMargins(14, 14, 14, 14)
+        root_layout.setSpacing(10)
+
+        self.tabs = QTabWidget()
+        self.tabs.setDocumentMode(True)
+        root_layout.addWidget(self.tabs, 1)
+
+        # =====================================================================
+        # PESTAÑA 1: CONFIGURACIÓN DE SINCRONIZACIÓN
+        # =====================================================================
+        tab_cfg = QWidget()
+        layout = QVBoxLayout(tab_cfg)
+        layout.setContentsMargins(10, 10, 10, 10)
+        layout.setSpacing(10)
 
         lbl_titulo = QLabel("🔄 Modo de Sincronización de Base de Datos (Local-First)")
-        lbl_titulo.setStyleSheet("font-size: 14pt; font-weight: bold; color: #1E3A8A;")
+        lbl_titulo.setStyleSheet("font-size: 13pt; font-weight: bold; color: #1E3A8A;")
         layout.addWidget(lbl_titulo)
 
         lbl_sub = QLabel(
@@ -196,8 +214,123 @@ class SincronizacionConfigDialog(BaseDialog):
         layout.addWidget(grp_prog)
 
         layout.addStretch(1)
+        self.tabs.addTab(tab_cfg, "⚙️ Configuración")
 
-        # Botonera inferior
+        # =====================================================================
+        # PESTAÑA 2: COLA DE PENDIENTES (sync_outbox)
+        # =====================================================================
+        tab_cola = QWidget()
+        lay_cola = QVBoxLayout(tab_cola)
+        lay_cola.setContentsMargins(10, 10, 10, 10)
+        lay_cola.setSpacing(8)
+
+        self.lbl_resumen_cola = QLabel("Sin datos de cola cargados.")
+        self.lbl_resumen_cola.setWordWrap(True)
+        self.lbl_resumen_cola.setStyleSheet("font-weight: 600; color: #1E3A8A;")
+        lay_cola.addWidget(self.lbl_resumen_cola)
+
+        # Tabla 1: Resumen agrupado por tabla y operación
+        lbl_t1 = QLabel("Resumen por tabla y operación (clic en una fila para filtrar el detalle):")
+        lbl_t1.setStyleSheet("font-weight: 600; font-size: 9pt;")
+        lay_cola.addWidget(lbl_t1)
+
+        self.tbl_resumen_outbox = QTableWidget(0, 7)
+        self.tbl_resumen_outbox.setHorizontalHeaderLabels([
+            "Tabla",
+            "Operación",
+            "Total Pend.",
+            "Pend. Red (SMB)",
+            "Pend. Nube",
+            "Con Error",
+            "Último Error",
+        ])
+        self.tbl_resumen_outbox.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.tbl_resumen_outbox.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.tbl_resumen_outbox.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.tbl_resumen_outbox.setAlternatingRowColors(True)
+        self.tbl_resumen_outbox.verticalHeader().setVisible(False)
+        self.tbl_resumen_outbox.setMaximumHeight(185)
+        hdr_res = self.tbl_resumen_outbox.horizontalHeader()
+        hdr_res.setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        hdr_res.setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        hdr_res.setSectionResizeMode(2, QHeaderView.ResizeToContents)
+        hdr_res.setSectionResizeMode(3, QHeaderView.ResizeToContents)
+        hdr_res.setSectionResizeMode(4, QHeaderView.ResizeToContents)
+        hdr_res.setSectionResizeMode(5, QHeaderView.ResizeToContents)
+        hdr_res.setSectionResizeMode(6, QHeaderView.Stretch)
+        self.tbl_resumen_outbox.cellClicked.connect(self._on_resumen_cell_clicked)
+        lay_cola.addWidget(self.tbl_resumen_outbox)
+
+        # Barra de filtros y mantenimiento de cola
+        barra_filtros = QHBoxLayout()
+        barra_filtros.setSpacing(8)
+        barra_filtros.addWidget(QLabel("Tabla:"))
+        self.combo_filtro_tabla = QComboBox()
+        self.combo_filtro_tabla.setMinimumWidth(160)
+        self.combo_filtro_tabla.addItem("Todas")
+        self.combo_filtro_tabla.currentTextChanged.connect(self._recargar_detalle_outbox)
+        barra_filtros.addWidget(self.combo_filtro_tabla)
+
+        barra_filtros.addWidget(QLabel("Canal / Estado:"))
+        self.combo_filtro_estado = QComboBox()
+        self.combo_filtro_estado.addItem("Todos los pendientes", "todos")
+        self.combo_filtro_estado.addItem("Pendientes Red (SMB)", "smb")
+        self.combo_filtro_estado.addItem("Pendientes Nube (Supabase)", "supabase")
+        self.combo_filtro_estado.addItem("Solo con Error", "error")
+        self.combo_filtro_estado.currentIndexChanged.connect(self._recargar_detalle_outbox)
+        barra_filtros.addWidget(self.combo_filtro_estado)
+
+        self.btn_refrescar_cola = QPushButton("🔄 Actualizar")
+        self.btn_refrescar_cola.setObjectName("btnSecondary")
+        self.btn_refrescar_cola.clicked.connect(self._recargar_cola_pendientes)
+        barra_filtros.addWidget(self.btn_refrescar_cola)
+
+        self.btn_reintentar_err = QPushButton("🔁 Reintentar Errores")
+        self.btn_reintentar_err.setObjectName("btnSecondary")
+        self.btn_reintentar_err.clicked.connect(self._reintentar_errores_outbox)
+        barra_filtros.addWidget(self.btn_reintentar_err)
+
+        self.btn_purgar_entregados = QPushButton("🧹 Purgar Entregados")
+        self.btn_purgar_entregados.setObjectName("btnSecondary")
+        self.btn_purgar_entregados.clicked.connect(self._purgar_entregados_outbox)
+        barra_filtros.addWidget(self.btn_purgar_entregados)
+
+        self.btn_descartar_filtrados = QPushButton("🗑️ Descartar Filtrados")
+        self.btn_descartar_filtrados.setObjectName("btnSecondary")
+        self.btn_descartar_filtrados.clicked.connect(self._descartar_filtrados_outbox)
+        barra_filtros.addWidget(self.btn_descartar_filtrados)
+
+        barra_filtros.addStretch(1)
+        lay_cola.addLayout(barra_filtros)
+
+        # Tabla 2: Detalle de registros pendientes (hasta 500 más recientes según filtro)
+        self.tbl_detalle_outbox = QTableWidget(0, 10)
+        self.tbl_detalle_outbox.setHorizontalHeaderLabels([
+            "ID",
+            "Tabla",
+            "Clave (PK)",
+            "Operación",
+            "Estado",
+            "Red (SMB)",
+            "Nube",
+            "Intentos",
+            "Creado en",
+            "Último Error",
+        ])
+        self.tbl_detalle_outbox.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.tbl_detalle_outbox.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.tbl_detalle_outbox.setAlternatingRowColors(True)
+        self.tbl_detalle_outbox.verticalHeader().setVisible(False)
+        hdr_det = self.tbl_detalle_outbox.horizontalHeader()
+        for idx_c in range(9):
+            hdr_det.setSectionResizeMode(idx_c, QHeaderView.ResizeToContents)
+        hdr_det.setSectionResizeMode(9, QHeaderView.Stretch)
+        lay_cola.addWidget(self.tbl_detalle_outbox, 1)
+
+        self.tabs.addTab(tab_cola, "📋 Cola Pendiente")
+        self.tabs.currentChanged.connect(self._on_tab_changed)
+
+        # Botonera inferior global
         botones = QHBoxLayout()
         self.btn_sync_todo = QPushButton("🔄 Sincronizar Todo Ahora")
         self.btn_sync_todo.setObjectName("btnSecondary")
@@ -219,7 +352,7 @@ class SincronizacionConfigDialog(BaseDialog):
         self.btn_guardar.clicked.connect(self._guardar_y_cerrar)
         botones.addWidget(self.btn_guardar)
 
-        layout.addLayout(botones)
+        root_layout.addLayout(botones)
 
     def _cargar_config(self) -> None:
         cfg = cargar_configuracion_app()
@@ -400,3 +533,186 @@ class SincronizacionConfigDialog(BaseDialog):
             self.sync_service.resetear_circuit_breaker()
         self.configuracion_guardada.emit(cfg)
         self.accept()
+
+    # =========================================================================
+    # INSPECTOR DE COLA PENDIENTE (sync_outbox)
+    # =========================================================================
+    def _on_tab_changed(self, idx: int) -> None:
+        if idx == 1:
+            self._recargar_cola_pendientes()
+
+    def _on_resumen_cell_clicked(self, row: int, _col: int) -> None:
+        item = self.tbl_resumen_outbox.item(row, 0)
+        if item is None:
+            return
+        tabla = item.text().strip()
+        idx_t = self.combo_filtro_tabla.findText(tabla)
+        if idx_t >= 0:
+            self.combo_filtro_tabla.setCurrentIndex(idx_t)
+
+    def _obtener_filtros_cola(self) -> tuple[str | None, str | None, bool]:
+        tabla_sel = self.combo_filtro_tabla.currentText().strip()
+        tabla = None if (not tabla_sel or tabla_sel == "Todas") else tabla_sel
+        est = str(self.combo_filtro_estado.currentData() or "todos")
+        filtro_canal = est if est in ("smb", "supabase") else None
+        solo_errores = est == "error"
+        return tabla, filtro_canal, solo_errores
+
+    def _recargar_cola_pendientes(self) -> None:
+        if self.sync_service is None or not hasattr(self.sync_service, "outbox"):
+            self.lbl_resumen_cola.setText("Cola no disponible en este contexto.")
+            self.tabs.setTabText(1, "📋 Cola Pendiente")
+            return
+
+        outbox = self.sync_service.outbox
+        try:
+            resumen = outbox.resumen_pendientes()
+            total = outbox.contar_pendientes()
+            pend_smb = outbox.contar_pendientes("smb")
+            pend_sb = outbox.contar_pendientes("supabase")
+        except Exception as ex:
+            self.lbl_resumen_cola.setText(f"Error consultando cola sync_outbox: {ex}")
+            return
+
+        self.tabs.setTabText(1, f"📋 Cola Pendiente ({total})")
+        self.lbl_resumen_cola.setText(
+            f"Total en cola: {total:,} registros  |  Pendientes Red (SMB): {pend_smb:,}  |  Pendientes Nube (Supabase): {pend_sb:,}"
+        )
+
+        # Poblar tabla resumen
+        self.tbl_resumen_outbox.setRowCount(len(resumen))
+        tablas_vistas: list[str] = []
+        for r_idx, row in enumerate(resumen):
+            tab = str(row.get("tabla") or "")
+            if tab and tab not in tablas_vistas:
+                tablas_vistas.append(tab)
+            vals = [
+                tab,
+                str(row.get("operacion") or ""),
+                str(int(row.get("total") or 0)),
+                str(int(row.get("pendientes_smb") or 0)),
+                str(int(row.get("pendientes_supabase") or 0)),
+                str(int(row.get("con_error") or 0)),
+                str(row.get("ultimo_error") or ""),
+            ]
+            for c_idx, val in enumerate(vals):
+                it = QTableWidgetItem(val)
+                if c_idx in (2, 3, 4, 5):
+                    it.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                self.tbl_resumen_outbox.setItem(r_idx, c_idx, it)
+
+        # Actualizar combo de tablas preservando selección previa
+        sel_prev = self.combo_filtro_tabla.currentText()
+        self.combo_filtro_tabla.blockSignals(True)
+        self.combo_filtro_tabla.clear()
+        self.combo_filtro_tabla.addItem("Todas")
+        for t in sorted(tablas_vistas):
+            self.combo_filtro_tabla.addItem(t)
+        idx_prev = self.combo_filtro_tabla.findText(sel_prev)
+        self.combo_filtro_tabla.setCurrentIndex(idx_prev if idx_prev >= 0 else 0)
+        self.combo_filtro_tabla.blockSignals(False)
+
+        self._recargar_detalle_outbox()
+
+    def _recargar_detalle_outbox(self) -> None:
+        if self.sync_service is None or not hasattr(self.sync_service, "outbox"):
+            return
+        tabla, filtro_canal, solo_errores = self._obtener_filtros_cola()
+        try:
+            filas = self.sync_service.outbox.listar_detalle_pendientes(
+                tabla=tabla,
+                filtro_canal=filtro_canal,
+                solo_errores=solo_errores,
+                limite=500,
+            )
+        except Exception:
+            filas = []
+
+        self.tbl_detalle_outbox.setRowCount(len(filas))
+        for r_idx, row in enumerate(filas):
+            vals = [
+                str(row.get("id") or ""),
+                str(row.get("tabla") or ""),
+                str(row.get("registro_pk") or ""),
+                str(row.get("operacion") or ""),
+                str(row.get("estado") or ""),
+                "✅" if int(row.get("synced_smb") or 0) else "⏳",
+                "✅" if int(row.get("synced_supabase") or 0) else "⏳",
+                str(int(row.get("intentos") or 0)),
+                str(row.get("creado_en") or ""),
+                str(row.get("ultimo_error") or ""),
+            ]
+            for c_idx, val in enumerate(vals):
+                it = QTableWidgetItem(val)
+                if c_idx in (0, 5, 6, 7):
+                    it.setTextAlignment(Qt.AlignCenter)
+                self.tbl_detalle_outbox.setItem(r_idx, c_idx, it)
+
+    def _reintentar_errores_outbox(self) -> None:
+        if self.sync_service is None:
+            return
+        tabla, _, _ = self._obtener_filtros_cola()
+        actualizados = self.sync_service.outbox.reintentar_errores(tabla=tabla)
+        self.sync_service.resetear_circuit_breaker()
+        self._recargar_cola_pendientes()
+        QMessageBox.information(
+            self,
+            "Reintento de Errores",
+            f"Se restablecieron {actualizados} registro(s) con error a estado PENDIENTE.",
+        )
+
+    def _purgar_entregados_outbox(self) -> None:
+        if self.sync_service is None:
+            return
+        cfg = cargar_configuracion_app()
+        modo = self.sync_service.get_mode()
+        has_smb = bool(str(cfg.get("shared_sqlite_path") or "").strip())
+        has_sb = bool(
+            str(cfg.get("supabase_url") or "").strip()
+            and str(cfg.get("supabase_anon_key") or cfg.get("supabase_key") or "").strip()
+        )
+        if modo == MODO_SHARED_SQLITE:
+            purgados = self.sync_service.outbox.purgar_entregados(requiere_smb=True, requiere_supabase=False)
+        elif modo == MODO_SUPABASE:
+            purgados = self.sync_service.outbox.purgar_entregados(requiere_smb=False, requiere_supabase=True)
+        else:
+            purgados = self.sync_service.outbox.purgar_entregados(requiere_smb=has_smb, requiere_supabase=has_sb)
+        self._recargar_cola_pendientes()
+        QMessageBox.information(
+            self,
+            "Cola Purgada",
+            f"Se eliminaron {purgados} registro(s) que ya estaban entregados a los canales activos.",
+        )
+
+    def _descartar_filtrados_outbox(self) -> None:
+        if self.sync_service is None:
+            return
+        tabla, filtro_canal, solo_errores = self._obtener_filtros_cola()
+        desc_filtro = f"tabla '{tabla}'" if tabla else "TODAS las tablas"
+        if solo_errores:
+            desc_filtro += " (solo con error)"
+        elif filtro_canal:
+            desc_filtro += f" (pendientes de {filtro_canal.upper()})"
+
+        resp = QMessageBox.question(
+            self,
+            "Confirmar Descarte de Pendientes",
+            f"¿Seguro que deseás eliminar de la cola de sincronización los registros de {desc_filtro}?\n\n"
+            "Esto NO borra los datos locales, solo quita las tareas pendientes de envío en sync_outbox.",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if resp != QMessageBox.Yes:
+            return
+
+        eliminados = self.sync_service.outbox.descartar_pendientes(
+            tabla=tabla,
+            filtro_canal=filtro_canal,
+            solo_errores=solo_errores,
+        )
+        self._recargar_cola_pendientes()
+        QMessageBox.information(
+            self,
+            "Pendientes Descartados",
+            f"Se descartaron {eliminados} registro(s) de la cola de sincronización.",
+        )

@@ -147,6 +147,112 @@ class OutboxQueue:
                 (mensaje_error[:500], item_id),
             )
 
+    def resumen_pendientes(self) -> list[dict[str, Any]]:
+        """Retorna resumen agrupado por tabla y operación de los ítems pendientes en sync_outbox."""
+        with self.db.read_connection() as conn:
+            rows = conn.execute(
+                """SELECT
+                       tabla,
+                       COALESCE(operacion, 'UPSERT') AS operacion,
+                       COUNT(*) AS total,
+                       SUM(CASE WHEN COALESCE(synced_smb, 0) = 0 THEN 1 ELSE 0 END) AS pendientes_smb,
+                       SUM(CASE WHEN COALESCE(synced_supabase, 0) = 0 THEN 1 ELSE 0 END) AS pendientes_supabase,
+                       SUM(CASE WHEN COALESCE(estado, 'PENDIENTE') = 'ERROR' OR COALESCE(ultimo_error, '') != '' THEN 1 ELSE 0 END) AS con_error,
+                       MAX(CASE WHEN COALESCE(ultimo_error, '') != '' THEN ultimo_error ELSE NULL END) AS ultimo_error
+                   FROM sync_outbox
+                   WHERE COALESCE(estado, 'PENDIENTE') != 'SINCRONIZADO'
+                   GROUP BY tabla, COALESCE(operacion, 'UPSERT')
+                   ORDER BY total DESC, tabla ASC;"""
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def listar_detalle_pendientes(
+        self,
+        tabla: str | None = None,
+        filtro_canal: str | None = None,
+        solo_errores: bool = False,
+        limite: int = 500,
+    ) -> list[dict[str, Any]]:
+        """Lista el detalle de ítems pendientes en sync_outbox con filtros opcionales."""
+        conds = ["COALESCE(estado, 'PENDIENTE') != 'SINCRONIZADO'"]
+        params: list[Any] = []
+
+        if tabla and tabla != "Todas":
+            conds.append("tabla = ?")
+            params.append(tabla)
+
+        if filtro_canal in ("smb", "supabase"):
+            col = self._col_canal(filtro_canal)
+            conds.append(f"COALESCE({col}, 0) = 0")
+
+        if solo_errores:
+            conds.append("(COALESCE(estado, 'PENDIENTE') = 'ERROR' OR COALESCE(ultimo_error, '') != '')")
+
+        where_sql = " AND ".join(conds)
+        lim = max(1, min(int(limite or 500), 5000))
+        params.append(lim)
+
+        with self.db.read_connection() as conn:
+            rows = conn.execute(
+                f"""SELECT id, tabla, registro_pk, operacion,
+                           COALESCE(estado, 'PENDIENTE') AS estado,
+                           COALESCE(synced_smb, 0) AS synced_smb,
+                           COALESCE(synced_supabase, 0) AS synced_supabase,
+                           COALESCE(intentos, 0) AS intentos,
+                           creado_en,
+                           COALESCE(ultimo_error, '') AS ultimo_error
+                    FROM sync_outbox
+                    WHERE {where_sql}
+                    ORDER BY id DESC
+                    LIMIT ?;""",
+                params,
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def reintentar_errores(self, tabla: str | None = None) -> int:
+        """Restablece ítems en estado ERROR a PENDIENTE para reintentarlos."""
+        conds = ["(COALESCE(estado, 'PENDIENTE') = 'ERROR' OR COALESCE(ultimo_error, '') != '')"]
+        params: list[Any] = []
+        if tabla and tabla != "Todas":
+            conds.append("tabla = ?")
+            params.append(tabla)
+        with self.db.write_transaction() as conn:
+            cur = conn.execute(
+                f"""UPDATE sync_outbox
+                    SET estado = 'PENDIENTE', intentos = 0, ultimo_error = NULL
+                    WHERE {' AND '.join(conds)};""",
+                params,
+            )
+            return int(cur.rowcount or 0)
+
+    def descartar_pendientes(
+        self,
+        tabla: str | None = None,
+        filtro_canal: str | None = None,
+        solo_errores: bool = False,
+        ids: list[int] | None = None,
+    ) -> int:
+        """Elimina ítems pendientes seleccionados o filtrados de sync_outbox."""
+        with self.db.write_transaction() as conn:
+            if ids:
+                placeholders = ",".join("?" for _ in ids)
+                cur = conn.execute(f"DELETE FROM sync_outbox WHERE id IN ({placeholders});", ids)
+                return int(cur.rowcount or 0)
+
+            conds = ["COALESCE(estado, 'PENDIENTE') != 'SINCRONIZADO'"]
+            params: list[Any] = []
+            if tabla and tabla != "Todas":
+                conds.append("tabla = ?")
+                params.append(tabla)
+            if filtro_canal in ("smb", "supabase"):
+                col = self._col_canal(filtro_canal)
+                conds.append(f"COALESCE({col}, 0) = 0")
+            if solo_errores:
+                conds.append("(COALESCE(estado, 'PENDIENTE') = 'ERROR' OR COALESCE(ultimo_error, '') != '')")
+
+            cur = conn.execute(f"DELETE FROM sync_outbox WHERE {' AND '.join(conds)};", params)
+            return int(cur.rowcount or 0)
+
     def forzar_resincronizacion_total(self) -> int:
         """Marca todas las filas de las tablas principales como pendientes en sync_outbox."""
         tablas = [
