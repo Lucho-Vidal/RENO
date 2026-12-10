@@ -4180,40 +4180,25 @@ class RecordsService:
 
             trenes_ordenados = sorted(trenes_filtrados.items(), key=_sort_key_tren)
 
-            # 9. Construir filas emparejando Conductor ↔ Guarda por tren
+            # 9. Construir filas unificadas de PERSONAL por tren (sin columnas vacías de Guarda)
             filas_finales: List[Dict[str, Any]] = []
             for nt, t_meta in trenes_ordenados:
                 items_tren = vueltas_por_tren.get(nt, [])
                 if not items_tren:
                     continue
 
-                conductores: List[Dict[str, Any]] = []
-                guardas: List[Dict[str, Any]] = []
-                for it in items_tren:
-                    rol_t = normalizar_rol_turno(it["turno"].get("rol"), default="Conductor")
-                    if rol_t == "Guarda":
-                        guardas.append(it)
-                    else:
-                        conductores.append(it)
-
-                conductores.sort(key=lambda x: (x["prio"], str(x["turno"]["codigo_turno"]), x["nro_vuelta"] or 0))
-                guardas.sort(key=lambda x: (x["prio"], str(x["turno"]["codigo_turno"]), x["nro_vuelta"] or 0))
-
-                n_rows = max(len(conductores), len(guardas), 1)
+                items_tren.sort(
+                    key=lambda x: (x["prio"], str(x["turno"]["codigo_turno"]), x["nro_vuelta"] or 0)
+                )
                 enlace_tren = enlaces_map.get(nt)
 
-                for r_i in range(n_rows):
-                    c_it = conductores[r_i] if r_i < len(conductores) else None
-                    g_it = guardas[r_i] if r_i < len(guardas) else None
-
-                    # Extremos y horario específico de la fila (si es tramo intermedio, mostrar su origen/destino/hora)
-                    ref_it = c_it or g_it
-                    row_desde = (ref_it["origen"] if ref_it and ref_it["origen"] else t_meta["desde"])
-                    row_hasta = (ref_it["destino"] if ref_it and ref_it["destino"] else t_meta["hasta"])
+                for r_i, p_it in enumerate(items_tren):
+                    row_desde = p_it["origen"] or t_meta["desde"]
+                    row_hasta = p_it["destino"] or t_meta["hasta"]
                     if sentido_norm == "DESC":
-                        row_hora_tramo = ref_it["hora_llegada"] if ref_it and ref_it["hora_llegada"] else t_meta["hora_pc"]
+                        row_hora_tramo = p_it["hora_llegada"] or t_meta["hora_pc"]
                     else:
-                        row_hora_tramo = ref_it["hora_salida"] if ref_it and ref_it["hora_salida"] else t_meta["hora_pc"]
+                        row_hora_tramo = p_it["hora_salida"] or t_meta["hora_pc"]
 
                     # PARA TREN / EST. / HORA EN (solo relevante en ASC; primero tren_enlaces 'Sigue con', luego fallback siguiente vuelta)
                     para_tren, para_est, para_hora = "", "", ""
@@ -4222,47 +4207,26 @@ class RecordsService:
                             para_tren = enlace_tren["sigue_con"]
                             para_est = "PC" if para_tren in pc_hora_por_tren else ""
                             para_hora = pc_hora_por_tren.get(para_tren) or enlace_tren.get("hora_sale") or ""
-                        elif c_it and c_it.get("next_tren"):
-                            para_tren = c_it["next_tren"]
-                            para_est = c_it["next_dest"]
-                            para_hora = c_it["next_llega"]
-                        elif g_it and g_it.get("next_tren"):
-                            para_tren = g_it["next_tren"]
-                            para_est = g_it["next_dest"]
-                            para_hora = g_it["next_llega"]
+                        elif p_it.get("next_tren"):
+                            para_tren = p_it["next_tren"]
+                            para_est = p_it["next_dest"]
+                            para_hora = p_it["next_llega"]
 
-                    def _fmt_side(side_it: Optional[Dict[str, Any]]) -> Dict[str, Any]:
-                        if not side_it:
-                            return {
-                                "turno": "", "vuelta": "", "cond": "", "nombre": "",
-                                "enlace_tren": "", "enlace_hora": "", "obs": "", "alerta": "",
-                                "hora_tramo": "",
-                            }
-                        nom, obs_cob, alerta = cobertura_por_tid.get(side_it["turno_id"], ("", "", "OK"))
-                        partes_obs = []
-                        if side_it["cond_cat"] != "A_CARGO":
-                            tramo_hr = (
-                                f"{side_it['origen']} {side_it['hora_salida']}→{side_it['destino']} {side_it['hora_llegada']}".strip()
-                            )
-                            partes_obs.append(f"{side_it['cond_etq']} ({tramo_hr})")
-                        if side_it["obs_tramo"]:
-                            partes_obs.append(side_it["obs_tramo"])
-                        if obs_cob:
-                            partes_obs.append(obs_cob)
-                        return {
-                            "turno": str(side_it["turno"]["codigo_turno"]),
-                            "vuelta": str(side_it["nro_vuelta"] or ""),
-                            "cond": side_it["cond_etq"],
-                            "nombre": nom,
-                            "enlace_tren": side_it["sale_txt"] if sentido_norm == "DESC" else side_it["llega_txt"],
-                            "enlace_hora": side_it["sale_hora"] if sentido_norm == "DESC" else side_it["llega_hora"],
-                            "obs": " | ".join(partes_obs),
-                            "alerta": alerta,
-                            "hora_tramo": side_it["hora_llegada"] if sentido_norm == "DESC" else side_it["hora_salida"],
-                        }
+                    nom, obs_cob, alerta = cobertura_por_tid.get(p_it["turno_id"], ("", "", "OK"))
+                    partes_obs = []
+                    if p_it["cond_cat"] != "A_CARGO":
+                        tramo_hr = (
+                            f"{p_it['origen']} {p_it['hora_salida']}→{p_it['destino']} {p_it['hora_llegada']}".strip()
+                        )
+                        partes_obs.append(f"{p_it['cond_etq']} ({tramo_hr})")
+                    if p_it["obs_tramo"]:
+                        partes_obs.append(p_it["obs_tramo"])
+                    if obs_cob:
+                        partes_obs.append(obs_cob)
 
-                    c_fmt = _fmt_side(c_it)
-                    g_fmt = _fmt_side(g_it)
+                    enlace_tren_val = p_it["sale_txt"] if sentido_norm == "DESC" else p_it["llega_txt"]
+                    enlace_hora_val = p_it["sale_hora"] if sentido_norm == "DESC" else p_it["llega_hora"]
+                    obs_txt = " | ".join(partes_obs)
 
                     fila = {
                         "nro_tren": nt,
@@ -4275,22 +4239,14 @@ class RecordsService:
                         "para_tren": para_tren,
                         "para_est": para_est,
                         "para_hora": para_hora,
-                        "cond_turno": c_fmt["turno"],
-                        "cond_vuelta": c_fmt["vuelta"],
-                        "cond_condicion": c_fmt["cond"],
-                        "cond_nombre": c_fmt["nombre"],
-                        "cond_enlace_tren": c_fmt["enlace_tren"],
-                        "cond_enlace_hora": c_fmt["enlace_hora"],
-                        "cond_obs": c_fmt["obs"],
-                        "cond_alerta": c_fmt["alerta"],
-                        "gda_turno": g_fmt["turno"],
-                        "gda_vuelta": g_fmt["vuelta"],
-                        "gda_condicion": g_fmt["cond"],
-                        "gda_nombre": g_fmt["nombre"],
-                        "gda_enlace_tren": g_fmt["enlace_tren"],
-                        "gda_enlace_hora": g_fmt["enlace_hora"],
-                        "gda_obs": g_fmt["obs"],
-                        "gda_alerta": g_fmt["alerta"],
+                        "cond_turno": str(p_it["turno"]["codigo_turno"]),
+                        "cond_vuelta": str(p_it["nro_vuelta"] or ""),
+                        "cond_condicion": p_it["cond_etq"],
+                        "cond_nombre": nom,
+                        "cond_enlace_tren": enlace_tren_val,
+                        "cond_enlace_hora": enlace_hora_val,
+                        "cond_obs": obs_txt,
+                        "cond_alerta": alerta,
                     }
 
                     if filtro_up:
@@ -4299,7 +4255,6 @@ class RecordsService:
                             for k in (
                                 "nro_tren", "desde", "hasta", "para_tren",
                                 "cond_turno", "cond_nombre", "cond_enlace_tren", "cond_obs",
-                                "gda_turno", "gda_nombre", "gda_enlace_tren", "gda_obs",
                             )
                         ).upper()
                         if filtro_up not in blob:

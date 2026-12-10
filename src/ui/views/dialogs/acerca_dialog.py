@@ -117,11 +117,12 @@ class AcercaDialog(BaseDialog):
         </style>
 
         <h3>Versión 2.2.0 <span class="badge">ACTUAL</span></h3>
-        <h4>Sábana Descendente y Ascendente (PC) y Sincronización Completa de Enlaces:</h4>
+        <h4>Sábana Unificada (PC), Sincronización de Enlaces y Fix de Remociones:</h4>
         <ul>
-            <li><b>Sábana Descendente y Ascendente en Buscador de Turnos:</b> Dos nuevas sub-pestañas ordenadas cronológicamente por horario en Plaza Constitución (<code>PC</code>) con bloques <b>CONDUCTOR</b> (celeste) y <b>GUARDA</b> (durazno), incluyendo todos los turnos del tren (A Cargo, Releva y Pasajero, incluso en tramos intermedios) con cobertura en vivo y exportación a Excel.</li>
+            <li><b>Pestaña Sábana (PC) en Buscador de Turnos:</b> Nueva vista unificada lado a lado con <b>Sábana Descendente (Llegadas a PC)</b> a la izquierda y <b>Sábana Ascendente (Salidas de PC)</b> a la derecha, columna unificada <b>PERSONAL</b> (todos los turnos que viajan: A Cargo, Releva y Pasajero con su horario por tramo), cobertura en vivo, scroll horizontal y exportación a Excel.</li>
             <li><b>Carga Liviana sin Bloqueos:</b> Modo <b>En Vivo (-1h / +4h)</b> auto-actualizable cada minuto y modo <b>Día Completo con scroll progresivo</b> por bloques de 60 filas.</li>
-            <li><b>Enlaces de Formación (<code>Sigue con</code> / <code>Sale</code>):</b> Captura automática dinámica desde cuadros horarios SOFSE en la tabla <code>tren_enlaces</code> con sincronización completa por Red Compartida (SMB) y Supabase (<code>reno_tren_enlaces</code>).</li>
+            <li><b>Enlaces de Formación (<code>Sigue con</code> / <code>Sale</code>):</b> Captura automática dinámica desde cuadros horarios SOFSE en <code>tren_enlaces</code> con sincronización completa en SMB y Supabase (<code>reno_tren_enlaces</code>).</li>
+            <li><b>Corrección en Empleados (BASE):</b> Conexión y manejo seguro de errores en el botón <b>🔄 Remociones</b> para abrir <i>Gestión de Remociones</i> correctamente.</li>
         </ul>
 
         <h3>Versión 2.1.1</h3>

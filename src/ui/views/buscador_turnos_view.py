@@ -426,27 +426,15 @@ class BuscadorTurnosView(QWidget):
 
         self.subtabs.addTab(tab_buscador, "🔍 Buscador por Tren / Turno")
 
-        # Sub-pestaña 2: Sábana Descendente (Llegadas a PC)
-        self.tab_sabana_desc = SabanaPCView(
+        # Sub-pestaña 2: Sábana unificada (Descendente izq. / Ascendente der.)
+        self.tab_sabana = SabanaPCView(
             self.records_service,
             self.excel_service,
-            sentido="DESC",
             checkable_combo_cls=CheckableComboBox,
             parent=self,
         )
-        self.tab_sabana_desc.tren_seleccionado.connect(self._buscar_tren_desde_sabana)
-        self.subtabs.addTab(self.tab_sabana_desc, "⬇️ Sábana Descendente (Llegadas a PC)")
-
-        # Sub-pestaña 3: Sábana Ascendente (Salidas de PC)
-        self.tab_sabana_asc = SabanaPCView(
-            self.records_service,
-            self.excel_service,
-            sentido="ASC",
-            checkable_combo_cls=CheckableComboBox,
-            parent=self,
-        )
-        self.tab_sabana_asc.tren_seleccionado.connect(self._buscar_tren_desde_sabana)
-        self.subtabs.addTab(self.tab_sabana_asc, "⬆️ Sábana Ascendente (Salidas de PC)")
+        self.tab_sabana.tren_seleccionado.connect(self._buscar_tren_desde_sabana)
+        self.subtabs.addTab(self.tab_sabana, "📋 Sábana (PC)")
 
         # Inicializar selección según fecha actual
         self._on_fecha_changed(self.date_picker.date())
@@ -472,10 +460,8 @@ class BuscadorTurnosView(QWidget):
     def cargar_itinerarios(self) -> None:
         itis = self.records_service.listar_itinerarios_disponibles()
         self.combo_itinerarios.set_items(itis)
-        if hasattr(self, "tab_sabana_desc"):
-            self.tab_sabana_desc.cargar_itinerarios(itis)
-        if hasattr(self, "tab_sabana_asc"):
-            self.tab_sabana_asc.cargar_itinerarios(itis)
+        if hasattr(self, "tab_sabana"):
+            self.tab_sabana.cargar_itinerarios(itis)
 
     def consultar(self) -> None:
         criterio = self.txt_criterio.text().strip()
@@ -720,14 +706,10 @@ class BuscadorTurnosView(QWidget):
             self.table_turnos.viewport().update()
         if hasattr(self, "table_vueltas") and self.table_vueltas.viewport():
             self.table_vueltas.viewport().update()
-        if hasattr(self, "tab_sabana_desc"):
-            self.tab_sabana_desc.actualizar_tema()
-        if hasattr(self, "tab_sabana_asc"):
-            self.tab_sabana_asc.actualizar_tema()
+        if hasattr(self, "tab_sabana"):
+            self.tab_sabana.actualizar_tema()
 
     def detener_timers(self) -> None:
-        """Detiene los temporizadores de actualización en vivo de las sábanas al cerrar."""
-        if hasattr(self, "tab_sabana_desc"):
-            self.tab_sabana_desc.detener_timers()
-        if hasattr(self, "tab_sabana_asc"):
-            self.tab_sabana_asc.detener_timers()
+        """Detiene el temporizador de actualización en vivo de la sábana al cerrar."""
+        if hasattr(self, "tab_sabana"):
+            self.tab_sabana.detener_timers()

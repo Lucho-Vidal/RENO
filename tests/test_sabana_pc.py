@@ -114,12 +114,13 @@ def test_sabana_descendente_y_ascendente_con_cobertura_y_pasajeros(tmp_path: Pat
         tipo_dia="HABIL",
         itinerarios=["DIC25"],
     )
-    # Tren 4030 (00:30) tiene 2 conductores (317 A Cargo + 318 PAS.) y 1 guarda (70) -> 2 filas
-    # Tren 7402 (04:00) tiene 1 conductor (534) y 1 guarda (736) -> 1 fila
-    assert len(filas_desc) == 3
-    assert [f["nro_tren"] for f in filas_desc] == ["4030", "4030", "7402"]
+    # Tren 4030 (00:30): 317 (A Cargo), 70 (A Cargo), 318 (PAS. tramo LP->OA) -> 3 filas unificadas
+    # Tren 7402 (04:00): 534 (A Cargo), 736 (A Cargo) -> 2 filas unificadas
+    assert len(filas_desc) == 5
+    assert [f["nro_tren"] for f in filas_desc] == ["4030", "4030", "4030", "7402", "7402"]
+    assert [f["cond_turno"] for f in filas_desc[:3]] == ["317", "70", "318"]
 
-    # Fila 0: Tren 4030 A Cargo (317 relevado + 70 titular)
+    # Fila 0: Tren 4030 A Cargo (317 relevado)
     assert filas_desc[0]["tren_display"] == "4030"
     assert filas_desc[0]["hora_pc"] == "00:30"
     assert filas_desc[0]["cond_turno"] == "317"
@@ -128,24 +129,27 @@ def test_sabana_descendente_y_ascendente_con_cobertura_y_pasajeros(tmp_path: Pat
     assert "RELEVO CICLO" in filas_desc[0]["cond_nombre"]
     assert filas_desc[0]["cond_enlace_tren"] == "1121"
     assert filas_desc[0]["cond_enlace_hora"] == "23:30"
-    assert filas_desc[0]["gda_turno"] == "70"
-    assert filas_desc[0]["gda_enlace_tren"] == "PAS. 1321"
 
-    # Fila 1: Tren 4030 Pasajero tramo intermedio (318 Descubierto, baja en OA 00:15, luego Deje)
+    # Fila 1: Tren 4030 A Cargo (70 titular)
     assert filas_desc[1]["tren_display"] == ""
-    assert filas_desc[1]["hasta"] == "OA"
-    assert filas_desc[1]["hora_tramo"] == "00:15"
-    assert filas_desc[1]["cond_turno"] == "318"
-    assert filas_desc[1]["cond_condicion"] == "PAS."
-    assert filas_desc[1]["cond_alerta"] == "DESCUBIERTO"
-    assert filas_desc[1]["cond_enlace_tren"] == "Deje"
-    assert filas_desc[1]["cond_enlace_hora"] == "06:00"
+    assert filas_desc[1]["cond_turno"] == "70"
+    assert filas_desc[1]["cond_enlace_tren"] == "PAS. 1321"
 
-    # Fila 2: Tren 7402 (04:00)
-    assert filas_desc[2]["nro_tren"] == "7402"
-    assert filas_desc[2]["cond_turno"] == "534"
-    assert filas_desc[2]["cond_enlace_tren"] == "5307"
-    assert filas_desc[2]["cond_enlace_hora"] == "04:34"
+    # Fila 2: Tren 4030 Pasajero tramo intermedio (318 Descubierto, baja en OA 00:15, luego Deje)
+    assert filas_desc[2]["tren_display"] == ""
+    assert filas_desc[2]["hasta"] == "OA"
+    assert filas_desc[2]["hora_tramo"] == "00:15"
+    assert filas_desc[2]["cond_turno"] == "318"
+    assert filas_desc[2]["cond_condicion"] == "PAS."
+    assert filas_desc[2]["cond_alerta"] == "DESCUBIERTO"
+    assert filas_desc[2]["cond_enlace_tren"] == "Deje"
+    assert filas_desc[2]["cond_enlace_hora"] == "06:00"
+
+    # Fila 3: Tren 7402 (04:00, turno 534)
+    assert filas_desc[3]["nro_tren"] == "7402"
+    assert filas_desc[3]["cond_turno"] == "534"
+    assert filas_desc[3]["cond_enlace_tren"] == "5307"
+    assert filas_desc[3]["cond_enlace_hora"] == "04:34"
 
     # 2. Importar cuadro horario SOFSE con fila "Sigue con" y "Sale" para tren 1121 -> 1138 (09:32)
     xlsx_itin = tmp_path / "Itinerario_DIC25_Habil.xlsx"
@@ -170,14 +174,14 @@ def test_sabana_descendente_y_ascendente_con_cobertura_y_pasajeros(tmp_path: Pat
         tipo_dia="HABIL",
         itinerarios=["DIC25"],
     )
-    # Tren 1321 (00:50), Tren 5307 (04:34), Tren 1121 (23:30)
-    assert [f["nro_tren"] for f in filas_asc] == ["1321", "5307", "1121"]
+    # Tren 1321 (00:50: 70), Tren 5307 (04:34: 534, 736), Tren 1121 (23:30: 317)
+    assert [f["nro_tren"] for f in filas_asc] == ["1321", "5307", "5307", "1121"]
     assert filas_asc[1]["para_tren"] == "5432"
     assert filas_asc[1]["para_hora"] == "06:10"
     assert filas_asc[1]["cond_enlace_tren"] == "7402"
     assert filas_asc[1]["cond_enlace_hora"] == "04:00"
-    assert filas_asc[2]["para_tren"] == "1138"
-    assert filas_asc[2]["para_hora"] == "09:32"
+    assert filas_asc[3]["para_tren"] == "1138"
+    assert filas_asc[3]["para_hora"] == "09:32"
 
     # 4. Ventana horaria con cruce de medianoche (23:00 -> 02:00)
     filas_cruce = rs.generar_sabana_pc(
@@ -191,7 +195,7 @@ def test_sabana_descendente_y_ascendente_con_cobertura_y_pasajeros(tmp_path: Pat
     # 1121 (23:30) debe aparecer ANTES que 1321 (00:50), y 5307 (04:34) queda afuera
     assert [f["nro_tren"] for f in filas_cruce] == ["1121", "1321"]
 
-    # 5. Exportación a Excel con ambas hojas
+    # 5. Exportación a Excel con ambas hojas y encabezado unificado PERSONAL
     out_xlsx = tmp_path / "sabana_export.xlsx"
     xs.export_sabana_pc(
         filas_desc=filas_desc,
@@ -205,10 +209,8 @@ def test_sabana_descendente_y_ascendente_con_cobertura_y_pasajeros(tmp_path: Pat
     assert "Sábana Descendente (PC)" in wb_out.sheetnames
     assert "Sábana Ascendente (PC)" in wb_out.sheetnames
     ws_d = wb_out["Sábana Descendente (PC)"]
-    assert ws_d["E2"].value == "CONDUCTOR"
-    assert ws_d["L2"].value == "GUARDA"
+    assert ws_d["E2"].value == "PERSONAL"
     assert ws_d["A4"].value == "4030"
     ws_a = wb_out["Sábana Ascendente (PC)"]
     assert ws_a["E2"].value == "PARA TREN / HORA EN"
-    assert ws_a["H2"].value == "CONDUCTOR"
-    assert ws_a["N2"].value == "GUARDA"
+    assert ws_a["H2"].value == "PERSONAL"
