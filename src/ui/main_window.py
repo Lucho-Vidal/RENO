@@ -1353,6 +1353,12 @@ class MainWindow(QMainWindow):
                     timer.stop()
                 except Exception:
                     pass
+        from src.core.proxy import cancelar_procesos_proxy_activos
+
+        try:
+            cancelar_procesos_proxy_activos()
+        except Exception:
+            pass
         if hasattr(self, "tab_administracion") and hasattr(self.tab_administracion, "cerrar_limpiamente"):
             try:
                 self.tab_administracion.cerrar_limpiamente()
@@ -1360,11 +1366,8 @@ class MainWindow(QMainWindow):
                 pass
         sync_worker = getattr(self, "sync_worker", None)
         if sync_worker is not None:
-            try:
-                sync_worker.stop()
-                sync_worker.wait(2000)
-            except Exception:
-                pass
+            desvincular_worker_seguro(sync_worker, timeout_ms=1500, cancelar=True)
+            self.sync_worker = None
         for worker_attr in ("_worker_updater", "_worker_manual_updater"):
             worker = getattr(self, worker_attr, None)
             if worker is not None:
@@ -1376,10 +1379,17 @@ class MainWindow(QMainWindow):
                 if hasattr(toast, "_timer") and toast._timer is not None:
                     toast._timer.stop()
                 toast.close()
+                toast.deleteLater()
             except Exception:
                 pass
         event.accept()
         super().closeEvent(event)
+        try:
+            app = QApplication.instance()
+            if app is not None:
+                app.quit()
+        except Exception:
+            pass
 
     def _restaurar_geometria(self) -> None:
         geom = self.settings.get_window_geometry("MainWindow")

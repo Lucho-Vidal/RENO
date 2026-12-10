@@ -149,7 +149,29 @@ def main() -> int:
     )
     main_window.show()
 
-    return app.exec()
+    exit_code = app.exec()
+
+    # Limpieza final de subprocesos auxiliares y logs antes de salir
+    try:
+        from src.core.proxy import cancelar_procesos_proxy_activos
+        cancelar_procesos_proxy_activos()
+    except Exception:
+        pass
+
+    try:
+        import logging
+        logging.shutdown()
+    except Exception:
+        pass
+
+    try:
+        from src.core.theme import hay_workers_desvinculados_activos
+        if hay_workers_desvinculados_activos():
+            os._exit(exit_code)
+    except Exception:
+        pass
+
+    return exit_code
 
 
 if __name__ == "__main__":
