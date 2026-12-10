@@ -47,7 +47,10 @@ class OutboxQueue:
                 f"""SELECT id, tabla, registro_pk, operacion, payload_json, creado_en, intentos, ultimo_error
                    FROM sync_outbox
                    WHERE COALESCE(estado, 'PENDIENTE') != 'SINCRONIZADO'{filtro_canal}
-                   ORDER BY id ASC LIMIT ?;""",
+                   ORDER BY CASE WHEN COALESCE(estado, 'PENDIENTE') = 'ERROR' THEN 1 ELSE 0 END ASC,
+                            COALESCE(intentos, 0) ASC,
+                            id ASC
+                   LIMIT ?;""",
                 (limite,),
             ).fetchall()
             return [

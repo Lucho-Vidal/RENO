@@ -390,8 +390,8 @@ class SupabaseSyncEngine:
                         p_limpio.pop("sync_status", None)
                         p_limpio.pop("tramos_count", None)
 
-                        # En tablas de catálogo donde la clave remota es nombre o username, evitar colisiones de pkey
-                        if t in ("tipos_novedad", "roles", "usuarios"):
+                        # En tablas donde la clave remota de conflicto no es id (nombre, username, legajo+fecha), evitar colisiones de pkey
+                        if t in ("tipos_novedad", "roles", "usuarios", "ciclo_jornadas"):
                             p_limpio.pop("id", None)
 
                         for col_f in ("fecha_inicio", "fecha_fin", "fecha_cambio", "fecha"):
