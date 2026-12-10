@@ -423,13 +423,21 @@ class SupabaseSyncEngine:
                     key_signatures = {frozenset(pl.keys()) for _, _, pl in items_validos}
                     mismo_esquema = len(key_signatures) == 1
 
+                    # Auditoría es append-only en Supabase (sin política UPDATE RLS):
+                    # usar ignore-duplicates (ON CONFLICT DO NOTHING) para evitar error 42501.
+                    prefer_upsert = (
+                        "resolution=ignore-duplicates,return=minimal"
+                        if t == "auditoria"
+                        else "resolution=merge-duplicates,return=minimal"
+                    )
+
                     exito_batch = False
                     if mismo_esquema and len(items_validos) > 1:
                         endpoint = f"{url_base}/rest/v1/{tabla_remota}?on_conflict={pk_col}"
                         batch_payload = [pl for _, _, pl in items_validos]
                         data_bytes = json.dumps(batch_payload, ensure_ascii=False).encode("utf-8")
                         req_hdrs = dict(headers_base)
-                        req_hdrs["Prefer"] = "resolution=merge-duplicates,return=minimal"
+                        req_hdrs["Prefer"] = prefer_upsert
 
                         try:
                             status, body, _ = ejecutar_request_http(
@@ -467,7 +475,7 @@ class SupabaseSyncEngine:
                             item_endpoint = f"{url_base}/rest/v1/{tabla_remota}?on_conflict={pk_col}"
                             item_bytes = json.dumps([pl], ensure_ascii=False).encode("utf-8")
                             req_hdrs = dict(headers_base)
-                            req_hdrs["Prefer"] = "resolution=merge-duplicates,return=minimal"
+                            req_hdrs["Prefer"] = prefer_upsert
 
                             try:
                                 status, body, _ = ejecutar_request_http(
