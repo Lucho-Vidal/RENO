@@ -226,7 +226,7 @@ class SabanaPCView(QWidget):
             "cond_turno", "cond_vuelta", "cond_nombre", "cond_condicion",
             "cond_enlace_tren", "cond_enlace_hora", "cond_obs",
         ]
-        widths_desc = [54, 48, 48, 50, 64, 34, 145, 54, 66, 48, 145]
+        widths_desc = [54, 48, 48, 64, 70, 34, 180, 80, 66, 54, 250]
         pers_cols_desc = set(range(4, 11))
 
         def _colors_desc(row_item: Dict[str, Any], col_idx: int):
@@ -264,7 +264,7 @@ class SabanaPCView(QWidget):
             "cond_turno", "cond_vuelta", "cond_nombre",
             "cond_enlace_tren", "cond_enlace_hora", "cond_obs",
         ]
-        widths_asc = [54, 50, 48, 48, 68, 42, 56, 64, 34, 145, 68, 48, 145]
+        widths_asc = [54, 64, 48, 48, 68, 42, 56, 64, 34, 180, 68, 54, 250]
         pers_cols_asc = set(range(7, 13))
 
         def _colors_asc(row_item: Dict[str, Any], col_idx: int):
