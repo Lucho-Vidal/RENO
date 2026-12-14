@@ -359,3 +359,68 @@ def test_sabana_refleja_ordenamientos_tramos_ciclo_y_trenes_especiales(tmp_path:
     ws_d = wb_out["Sábana Descendente (PC)"]
     assert ws_d["G4"].fill.start_color.rgb.endswith("E0E7FF")
 
+
+def test_ordenamiento_sin_turno_no_pisa_titulares_en_buscador_ni_sabana(tmp_path: Path):
+    """Verifica que un ordenamiento sobre un tren (sin turno asignado o de otro agente) no pise al titular de los demás turnos."""
+    db, rs, _ = _preparar_entorno(tmp_path)
+    _sembrar_datos_sabana(db)
+
+    # Ordenamiento sin ciclo_o_turno para un agente externo sobre tren 4030 (donde viajan turnos 317, 318 y 70)
+    rs.crear_ordenamiento(
+        datos={
+            "fecha_emision": "10/12/2026",
+            "hora_emision": "00:10",
+            "legajo_personal": 22111,
+            "nombre_personal": "SORDO Lucas Maximiliano",
+            "deposito": "MDP",
+            "itinerario": "DIC25",
+            "ciclo_o_turno": "",
+            "regimen": "H",
+            "motivo_orden": "Orden",
+            "observacion_pie": "",
+            "ref_pct": "PC",
+            "emisor": "admin",
+        },
+        tramos=[
+            {
+                "nro_secuencia": 1,
+                "ref": "",
+                "nro_tren": "4030",
+                "origen": "LP",
+                "hora_salida": "23:10",
+                "destino": "PC",
+                "hora_llegada": "00:30",
+                "observaciones": "",
+            },
+        ],
+    )
+
+    # 1. En Buscador de Turnos: ninguno de los turnos diagramados debe ser pisado por SORDO
+    turnos_buscador = rs.buscar_turnos_con_cobertura("4030", "2026-12-10")
+    assert len(turnos_buscador) == 3
+    for t in turnos_buscador:
+        assert "SORDO" not in t["titular"]
+        assert t["estado_alerta"] != "ORDENAMIENTO"
+
+    # El panel inferior de ordenamientos del buscador sí lo sigue encontrando
+    ords_buscador = rs.buscar_ordenamientos_activos("4030", "2026-12-10")
+    assert len(ords_buscador) == 1
+    assert "SORDO" in ords_buscador[0]["nombre_personal"]
+
+    # 2. En Sábana PC: los 3 turnos mantienen sus titulares y el ordenamiento aparece como fila propia adicional
+    filas_desc = rs.generar_sabana_pc(
+        fecha_target_iso="2026-12-10",
+        sentido="DESC",
+        tipo_dia="HABIL",
+        itinerarios=["DIC25"],
+    )
+    filas_4030 = [f for f in filas_desc if f["nro_tren"] == "4030"]
+    assert len(filas_4030) == 4  # 317, 70, 318 + fila propia del ordenamiento de SORDO
+    normales = [f for f in filas_4030 if f["cond_turno"] in ("317", "70", "318")]
+    assert len(normales) == 3
+    assert all("SORDO" not in f["cond_nombre"] for f in normales)
+    ords_4030 = [f for f in filas_4030 if f["cond_alerta"] == "ORDENAMIENTO"]
+    assert len(ords_4030) == 1
+    assert "SORDO" in ords_4030[0]["cond_nombre"]
+
+

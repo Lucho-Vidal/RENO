@@ -3589,8 +3589,6 @@ class RecordsService:
                     or ords_por_turno.get(base.upper())
                     or (ords_por_turno.get(cod_norm) if cod_norm else None)
                 )
-                if not ord_match and crit_clean in ords_por_tren:
-                    ord_match = ords_por_tren[crit_clean][0]
 
                 if titular_encontrado:
                     leg_tit = int(titular_encontrado["legajo"])
