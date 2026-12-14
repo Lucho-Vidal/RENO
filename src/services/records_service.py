@@ -3813,11 +3813,73 @@ class RecordsService:
                     params_t,
                 ).fetchall()
             ]
-            if not turnos_rows:
-                return []
 
             turnos_by_id: Dict[int, Dict[str, Any]] = {int(t["id"]): t for t in turnos_rows}
             turno_ids = list(turnos_by_id.keys())
+
+            # 1.b Cargar ordenamientos operativos activos para la fecha y sus tramos
+            ords_hoy: List[Dict[str, Any]] = []
+            ords_by_id: Dict[int, Dict[str, Any]] = {}
+            ords_por_legajo: Dict[int, List[Dict[str, Any]]] = {}
+            ords_por_turno: Dict[str, List[Dict[str, Any]]] = {}
+            tramos_por_ord: Dict[int, List[Dict[str, Any]]] = {}
+
+            for o in conn.execute(
+                """SELECT id, nro_orden, fecha_emision, hora_emision, legajo_personal, nombre_personal,
+                          deposito, itinerario, ciclo_o_turno, regimen, motivo_orden, ref_pct
+                   FROM ordenamientos WHERE activo = 1 AND estado = 'activo';"""
+            ).fetchall():
+                d_o = parsear_fecha(o["fecha_emision"])
+                if not d_o or d_o.date() != f_obj.date():
+                    continue
+                od = dict(o)
+                # Filtrar por régimen si el ordenamiento especifica uno
+                o_reg_raw = str(od.get("regimen") or "").strip().upper()
+                if reg_target in ("H", "S", "D") and o_reg_raw not in ("", "TODOS", "ALL"):
+                    if self.normalizar_regimen_turno(o_reg_raw, default="TODOS") != reg_target:
+                        continue
+                # Filtrar por itinerario si el usuario seleccionó itinerarios y el ordenamiento especifica uno
+                o_iti = str(od.get("itinerario") or "").strip()
+                if itinerarios and o_iti and o_iti not in itinerarios:
+                    continue
+
+                oid = int(od["id"])
+                od["_trenes_set"] = set()
+                ords_hoy.append(od)
+                ords_by_id[oid] = od
+                try:
+                    ords_por_legajo.setdefault(int(od["legajo_personal"]), []).append(od)
+                except Exception:
+                    pass
+                ct = str(od.get("ciclo_o_turno") or "").strip()
+                if ct:
+                    ords_por_turno.setdefault(ct.upper(), []).append(od)
+                    ct_n = normalizar_clave_turno(ct)
+                    if ct_n and ct_n != ct.upper():
+                        ords_por_turno.setdefault(ct_n, []).append(od)
+
+            if ords_by_id:
+                ord_ids = list(ords_by_id.keys())
+                for i_chunk in range(0, len(ord_ids), 800):
+                    chunk = ord_ids[i_chunk : i_chunk + 800]
+                    ph = ",".join("?" for _ in chunk)
+                    for tr in conn.execute(
+                        f"""SELECT id, ordenamiento_id, nro_secuencia, ref, nro_tren,
+                                   origen, hora_salida, destino, hora_llegada, observaciones
+                            FROM ordenamiento_tramos
+                            WHERE ordenamiento_id IN ({ph})
+                            ORDER BY ordenamiento_id ASC, nro_secuencia ASC, id ASC;""",
+                        chunk,
+                    ).fetchall():
+                        tr_d = dict(tr)
+                        oid = int(tr_d["ordenamiento_id"])
+                        tramos_por_ord.setdefault(oid, []).append(tr_d)
+                        nt_tr = str(tr_d.get("nro_tren") or "").strip()
+                        if nt_tr and nt_tr not in ("-", "None"):
+                            ords_by_id[oid]["_trenes_set"].add(nt_tr)
+
+            if not turnos_rows and not ords_hoy:
+                return []
 
             # 2. Cargar TODAS las vueltas de los turnos candidatos (en bloques para respetar límite SQLite)
             vueltas_por_turno: Dict[int, List[Dict[str, Any]]] = {}
@@ -3865,6 +3927,44 @@ class RecordsService:
                         prev = trenes_pc_info.get(nt)
                         prio_v = self._clasificar_condicion_vuelta(v.get("ref"))[0]
                         if prev is None or (prio_v < prev["prio"] and min_pc is not None) or (prev["min_pc"] is None and min_pc is not None):
+                            trenes_pc_info[nt] = {
+                                "nro_tren": nt,
+                                "desde": "PC",
+                                "hasta": dest,
+                                "hora_pc": h_sal,
+                                "min_pc": min_pc,
+                                "prio": prio_v,
+                            }
+
+            # 3.b Incluir también trenes provenientes de tramos de ordenamientos (ej. trenes especiales/extras)
+            for oid, tr_list in tramos_por_ord.items():
+                for tr in tr_list:
+                    nt = str(tr.get("nro_tren") or "").strip()
+                    if not nt or nt in ("-", "None"):
+                        continue
+                    orig = str(tr.get("origen") or "").strip()
+                    dest = str(tr.get("destino") or "").strip()
+                    h_sal = str(tr.get("hora_salida") or "").strip()
+                    h_lle = str(tr.get("hora_llegada") or "").strip()
+
+                    if sentido_norm == "DESC" and self._es_estacion_pc(dest):
+                        min_pc = self._hora_a_minutos(h_lle)
+                        prev = trenes_pc_info.get(nt)
+                        prio_v = self._clasificar_condicion_vuelta(tr.get("ref"))[0]
+                        if prev is None or (prev["min_pc"] is None and min_pc is not None):
+                            trenes_pc_info[nt] = {
+                                "nro_tren": nt,
+                                "desde": orig,
+                                "hasta": "PC",
+                                "hora_pc": h_lle,
+                                "min_pc": min_pc,
+                                "prio": prio_v,
+                            }
+                    elif sentido_norm == "ASC" and self._es_estacion_pc(orig):
+                        min_pc = self._hora_a_minutos(h_sal)
+                        prev = trenes_pc_info.get(nt)
+                        prio_v = self._clasificar_condicion_vuelta(tr.get("ref"))[0]
+                        if prev is None or (prev["min_pc"] is None and min_pc is not None):
                             trenes_pc_info[nt] = {
                                 "nro_tren": nt,
                                 "desde": "PC",
@@ -4001,16 +4101,13 @@ class RecordsService:
                         "llega_hora": llega_hora,
                     })
 
-            if not turnos_usados_ids:
-                return []
-
             # 7. Resolver titular y cobertura para todos los turnos involucrados en una sola pasada
             empleados_activos = [
                 dict(r)
                 for r in conn.execute(
                     "SELECT legajo, apellidos_nombres, especialidad, dotacion, turnos, franco FROM empleados WHERE activo = 1;"
                 ).fetchall()
-            ]
+            ] if turnos_usados_ids else []
             for emp in empleados_activos:
                 emp["_turno_norm"] = normalizar_clave_turno(emp.get("turnos"))
                 emp["_dep_norm"] = normalizar_deposito_turno(emp.get("dotacion"))
@@ -4026,7 +4123,7 @@ class RecordsService:
                        LEFT JOIN novedad_reemplazos nr ON nr.novedad_id = n.id AND nr.activo = 1
                        WHERE n.activo = 1;"""
                 ).fetchall()
-            ]
+            ] if turnos_usados_ids else []
             nov_map: Dict[int, Dict[str, Any]] = {}
             for n in raw_novedades:
                 d_ini = parsear_fecha(n.get("fecha_inicio"))
@@ -4057,40 +4154,28 @@ class RecordsService:
                     nov_map[leg_tit] = entry
 
             cambios_map: Dict[int, Dict[str, Any]] = {}
-            for c in conn.execute(
-                """SELECT legajo_1, apellidos_nombres_1, legajo_2, apellidos_nombres_2, fecha_cambio
-                   FROM cambios_turno WHERE activo = 1;"""
-            ).fetchall():
-                d_c = parsear_fecha(c["fecha_cambio"])
-                if d_c and d_c.date() == f_obj.date():
-                    l1, l2 = int(c["legajo_1"]), int(c["legajo_2"])
-                    cambios_map[l1] = {"nom": c["apellidos_nombres_2"], "tit": c["apellidos_nombres_1"]}
-                    cambios_map[l2] = {"nom": c["apellidos_nombres_1"], "tit": c["apellidos_nombres_2"]}
-
-            ords_por_legajo: Dict[int, Dict[str, Any]] = {}
-            ords_por_turno: Dict[str, Dict[str, Any]] = {}
-            for o in conn.execute(
-                """SELECT id, nro_orden, fecha_emision, legajo_personal, nombre_personal,
-                          ciclo_o_turno, motivo_orden
-                   FROM ordenamientos WHERE activo = 1 AND estado = 'activo';"""
-            ).fetchall():
-                d_o = parsear_fecha(o["fecha_emision"])
-                if d_o and d_o.date() == f_obj.date():
-                    od = dict(o)
-                    try:
-                        ords_por_legajo[int(od["legajo_personal"])] = od
-                    except Exception:
-                        pass
-                    ct = str(od.get("ciclo_o_turno") or "").strip()
-                    if ct:
-                        ords_por_turno[ct.upper()] = od
-                        ct_n = normalizar_clave_turno(ct)
-                        if ct_n:
-                            ords_por_turno[ct_n] = od
+            if turnos_usados_ids:
+                for c in conn.execute(
+                    """SELECT legajo_1, apellidos_nombres_1, legajo_2, apellidos_nombres_2, fecha_cambio
+                       FROM cambios_turno WHERE activo = 1;"""
+                ).fetchall():
+                    d_c = parsear_fecha(c["fecha_cambio"])
+                    if d_c and d_c.date() == f_obj.date():
+                        l1, l2 = int(c["legajo_1"]), int(c["legajo_2"])
+                        cambios_map[l1] = {"nom": c["apellidos_nombres_2"], "tit": c["apellidos_nombres_1"]}
+                        cambios_map[l2] = {"nom": c["apellidos_nombres_1"], "tit": c["apellidos_nombres_2"]}
 
             from src.domain.validators import resolver_subindice_diagrama_6d
 
+            def _formatear_obs_ord(od: Dict[str, Any]) -> str:
+                nro_o = str(od.get("nro_orden") or "").strip()
+                mot_o = str(od.get("motivo_orden") or "").strip()
+                if mot_o:
+                    return f"Ord. {nro_o} ({mot_o})"
+                return f"Ord. {nro_o}"
+
             cobertura_por_tid: Dict[int, Tuple[str, str, str]] = {}
+            ord_candidatos_por_tid: Dict[int, List[Dict[str, Any]]] = {}
             for tid in turnos_usados_ids:
                 t = turnos_by_id[tid]
                 base = str(t["turno_base"])
@@ -4127,18 +4212,27 @@ class RecordsService:
                             titular = c
                             break
 
-                ord_m = ords_por_turno.get(cod_t.upper()) or ords_por_turno.get(base.upper()) or (ords_por_turno.get(cod_norm) if cod_norm else None)
+                cands_ord: List[Dict[str, Any]] = []
+                vistos_oid: set[int] = set()
+                for clave_t in (cod_t.upper(), base.upper(), cod_norm, base_norm):
+                    if clave_t and clave_t in ords_por_turno:
+                        for od in ords_por_turno[clave_t]:
+                            oid = int(od["id"])
+                            if oid not in vistos_oid:
+                                vistos_oid.add(oid)
+                                cands_ord.append(od)
+
                 nom_str, obs_cob, alerta = "", "", "OK"
                 if titular:
                     leg_t = int(titular["legajo"])
                     nom_t = str(titular["apellidos_nombres"] or "")
-                    if not ord_m and leg_t in ords_por_legajo:
-                        ord_m = ords_por_legajo[leg_t]
-                    if ord_m:
-                        nom_str = f"📄 {ord_m['nombre_personal']}"
-                        obs_cob = f"Ord. {ord_m['nro_orden']}"
-                        alerta = "ORDENAMIENTO"
-                    elif leg_t in nov_map:
+                    if leg_t in ords_por_legajo:
+                        for od in ords_por_legajo[leg_t]:
+                            oid = int(od["id"])
+                            if oid not in vistos_oid:
+                                vistos_oid.add(oid)
+                                cands_ord.append(od)
+                    if leg_t in nov_map:
                         nv = nov_map[leg_t]
                         if nv.get("legajo_reemplazo"):
                             nom_str = f"⚠️ {nv['apellidos_nombres_reemplazo']}"
@@ -4156,16 +4250,95 @@ class RecordsService:
                     else:
                         nom_str = nom_t
                 else:
-                    if ord_m:
-                        nom_str = f"📄 {ord_m['nombre_personal']}"
-                        obs_cob = f"Ord. {ord_m['nro_orden']}"
-                        alerta = "ORDENAMIENTO"
-                    else:
-                        nom_str = "Sin titular"
-                        obs_cob = "Vacante"
-                        alerta = "VACANTE"
+                    nom_str = "Sin titular"
+                    obs_cob = "Vacante"
+                    alerta = "VACANTE"
 
                 cobertura_por_tid[tid] = (nom_str, obs_cob, alerta)
+                if cands_ord:
+                    ord_candidatos_por_tid[tid] = cands_ord
+
+            # 7.b Emparejar ordenamientos por (turno_id, tren) y sumar filas de tramos de ordenamientos
+            # (ej. personal de CICLO, reservas o trenes especiales que no coinciden con un turno diagramado)
+            ord_por_tid_tren: Dict[Tuple[int, str], Dict[str, Any]] = {}
+            ord_trenes_ya_representados: set[Tuple[int, str]] = set()
+            for nt, items_nt in vueltas_por_tren.items():
+                for p_it in items_nt:
+                    tid = p_it["turno_id"]
+                    cands_ord = ord_candidatos_por_tid.get(tid)
+                    if not cands_ord:
+                        continue
+                    elegido = next((od for od in cands_ord if nt in od["_trenes_set"]), None)
+                    if elegido is None:
+                        elegido = next((od for od in cands_ord if not od["_trenes_set"]), None)
+                    if elegido is not None:
+                        ord_por_tid_tren[(tid, nt)] = elegido
+                        ord_trenes_ya_representados.add((int(elegido["id"]), nt))
+
+            for oid, tr_list in tramos_por_ord.items():
+                od = ords_by_id[oid]
+                turno_etq = str(od.get("ciclo_o_turno") or "").strip() or f"Ord. {od.get('nro_orden') or oid}"
+                for idx_tr, tr in enumerate(tr_list):
+                    nt = str(tr.get("nro_tren") or "").strip()
+                    if not nt or nt not in vueltas_por_tren:
+                        continue
+                    if (oid, nt) in ord_trenes_ya_representados:
+                        continue
+                    prio, cond_etq, cond_cat = self._clasificar_condicion_vuelta(tr.get("ref"))
+                    if cond_filter == "A_CARGO" and cond_cat != "A_CARGO":
+                        continue
+                    if cond_filter == "PAS_REL" and cond_cat == "A_CARGO":
+                        continue
+
+                    tr_prev = tr_list[idx_tr - 1] if idx_tr > 0 else None
+                    tr_next = tr_list[idx_tr + 1] if idx_tr + 1 < len(tr_list) else None
+
+                    if tr_next and str(tr_next.get("nro_tren") or "").strip():
+                        _, next_cond_etq, next_cond_cat = self._clasificar_condicion_vuelta(tr_next.get("ref"))
+                        nt_next = str(tr_next.get("nro_tren") or "").strip()
+                        sale_txt = f"{next_cond_etq} {nt_next}" if next_cond_cat != "A_CARGO" else nt_next
+                        sale_hora = str(tr_next.get("hora_salida") or "").strip()
+                        next_dest = str(tr_next.get("destino") or "").strip()
+                        next_llega = str(tr_next.get("hora_llegada") or "").strip()
+                    else:
+                        sale_txt = "Deje"
+                        sale_hora = str(tr.get("hora_llegada") or "").strip()
+                        next_dest = ""
+                        next_llega = ""
+
+                    if tr_prev and str(tr_prev.get("nro_tren") or "").strip():
+                        llega_txt = str(tr_prev.get("nro_tren") or "").strip()
+                        llega_hora = str(tr_prev.get("hora_llegada") or "").strip()
+                    else:
+                        llega_txt = "Toma"
+                        llega_hora = str(od.get("hora_emision") or tr.get("hora_salida") or "").strip()
+
+                    vueltas_por_tren[nt].append({
+                        "turno_id": -oid,
+                        "turno": {"codigo_turno": turno_etq},
+                        "nro_vuelta": tr.get("nro_secuencia"),
+                        "ref": str(tr.get("ref") or "").strip(),
+                        "prio": prio,
+                        "cond_etq": cond_etq,
+                        "cond_cat": cond_cat,
+                        "origen": str(tr.get("origen") or "").strip(),
+                        "hora_salida": str(tr.get("hora_salida") or "").strip(),
+                        "destino": str(tr.get("destino") or "").strip(),
+                        "hora_llegada": str(tr.get("hora_llegada") or "").strip(),
+                        "obs_tramo": str(tr.get("observaciones") or "").strip(),
+                        "sale_txt": sale_txt,
+                        "sale_hora": sale_hora,
+                        "next_tren": str(tr_next.get("nro_tren") or "").strip() if tr_next else "",
+                        "next_dest": next_dest,
+                        "next_llega": next_llega,
+                        "llega_txt": llega_txt,
+                        "llega_hora": llega_hora,
+                        "es_ordenamiento_tramo": True,
+                        "ord_info": od,
+                    })
+
+            if not any(vueltas_por_tren.values()):
+                return []
 
             # 8. Ordenar trenes cronológicamente por horario en PC (respetando cruce de medianoche)
             def _sort_key_tren(item: Tuple[str, Dict[str, Any]]) -> Tuple[int, str]:
@@ -4188,11 +4361,38 @@ class RecordsService:
                     continue
 
                 items_tren.sort(
-                    key=lambda x: (x["prio"], str(x["turno"]["codigo_turno"]), x["nro_vuelta"] or 0)
+                    key=lambda x: (
+                        x["prio"],
+                        1 if x.get("es_ordenamiento_tramo") else 0,
+                        str(x["turno"]["codigo_turno"]),
+                        x["nro_vuelta"] or 0,
+                    )
                 )
                 enlace_tren = enlaces_map.get(nt)
+                tren_mostrado = False
 
                 for r_i, p_it in enumerate(items_tren):
+                    es_ord_tramo = bool(p_it.get("es_ordenamiento_tramo"))
+                    nro_orden_val = ""
+                    if es_ord_tramo:
+                        od = p_it["ord_info"]
+                        nom = f"📄 {od['nombre_personal']}"
+                        obs_cob = _formatear_obs_ord(od)
+                        alerta = "ORDENAMIENTO"
+                        nro_orden_val = str(od.get("nro_orden") or "")
+                    else:
+                        ord_m = ord_por_tid_tren.get((p_it["turno_id"], nt))
+                        if ord_m is not None:
+                            nom = f"📄 {ord_m['nombre_personal']}"
+                            obs_cob = _formatear_obs_ord(ord_m)
+                            alerta = "ORDENAMIENTO"
+                            nro_orden_val = str(ord_m.get("nro_orden") or "")
+                        else:
+                            nom, obs_cob, alerta = cobertura_por_tid.get(p_it["turno_id"], ("", "", "OK"))
+
+                    if cond_filter == "ORDENAMIENTOS" and alerta != "ORDENAMIENTO":
+                        continue
+
                     row_desde = p_it["origen"] or t_meta["desde"]
                     row_hasta = p_it["destino"] or t_meta["hasta"]
                     if sentido_norm == "DESC":
@@ -4203,7 +4403,7 @@ class RecordsService:
                     # PARA TREN / EST. / HORA EN (solo relevante en ASC; primero tren_enlaces 'Sigue con', luego fallback siguiente vuelta)
                     para_tren, para_est, para_hora = "", "", ""
                     if sentido_norm == "ASC":
-                        if enlace_tren and r_i == 0:
+                        if enlace_tren and not tren_mostrado:
                             para_tren = enlace_tren["sigue_con"]
                             para_est = "PC" if para_tren in pc_hora_por_tren else ""
                             para_hora = pc_hora_por_tren.get(para_tren) or enlace_tren.get("hora_sale") or ""
@@ -4212,7 +4412,6 @@ class RecordsService:
                             para_est = p_it["next_dest"]
                             para_hora = p_it["next_llega"]
 
-                    nom, obs_cob, alerta = cobertura_por_tid.get(p_it["turno_id"], ("", "", "OK"))
                     partes_obs = []
                     if p_it["cond_cat"] != "A_CARGO":
                         tramo_hr = (
@@ -4230,8 +4429,8 @@ class RecordsService:
 
                     fila = {
                         "nro_tren": nt,
-                        "tren_display": nt if r_i == 0 else "",
-                        "es_primera_fila_tren": r_i == 0,
+                        "tren_display": nt if not tren_mostrado else "",
+                        "es_primera_fila_tren": not tren_mostrado,
                         "desde": row_desde,
                         "hasta": row_hasta,
                         "hora_pc": t_meta["hora_pc"],
@@ -4247,6 +4446,8 @@ class RecordsService:
                         "cond_enlace_hora": enlace_hora_val,
                         "cond_obs": obs_txt,
                         "cond_alerta": alerta,
+                        "es_ordenamiento_tramo": es_ord_tramo,
+                        "nro_orden": nro_orden_val,
                     }
 
                     if filtro_up:
@@ -4254,12 +4455,13 @@ class RecordsService:
                             str(fila.get(k, "") or "")
                             for k in (
                                 "nro_tren", "desde", "hasta", "para_tren",
-                                "cond_turno", "cond_nombre", "cond_enlace_tren", "cond_obs",
+                                "cond_turno", "cond_nombre", "cond_enlace_tren", "cond_obs", "nro_orden",
                             )
                         ).upper()
                         if filtro_up not in blob:
                             continue
 
+                    tren_mostrado = True
                     filas_finales.append(fila)
 
             return filas_finales

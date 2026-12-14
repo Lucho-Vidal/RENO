@@ -190,13 +190,14 @@ class SabanaPCView(QWidget):
         self.combo_condicion.addItem("Todos", "Todos")
         self.combo_condicion.addItem("Solo A Cargo", "A_CARGO")
         self.combo_condicion.addItem("Pasajero / Releva", "PAS_REL")
-        self.combo_condicion.setMaximumWidth(145)
+        self.combo_condicion.addItem("📄 Solo Ordenamientos", "ORDENAMIENTOS")
+        self.combo_condicion.setMaximumWidth(165)
         self.combo_condicion.currentIndexChanged.connect(self.recargar)
         row2.addWidget(self.combo_condicion)
 
         row2.addWidget(QLabel("Filtrar:"))
         self.txt_filtro = QLineEdit()
-        self.txt_filtro.setPlaceholderText("N° de tren, turno o apellido...")
+        self.txt_filtro.setPlaceholderText("N° de tren, turno, apellido o nro. orden...")
         self.txt_filtro.setClearButtonEnabled(True)
         self.txt_filtro.returnPressed.connect(self.recargar)
         row2.addWidget(self.txt_filtro, stretch=1)
@@ -233,7 +234,9 @@ class SabanaPCView(QWidget):
             es_oscuro = obtener_tema_visual() == "oscuro"
             if col_idx in pers_cols_desc:
                 alerta = row_item.get("cond_alerta", "")
-                if col_idx == 6 and alerta in ("DESCUBIERTO", "RELEVO", "CAMBIO", "ORDENAMIENTO"):
+                if alerta == "ORDENAMIENTO" and col_idx in (4, 6, 10):
+                    return self._color_alerta(alerta, es_oscuro)
+                if col_idx == 6 and alerta in ("DESCUBIERTO", "RELEVO", "CAMBIO"):
                     return self._color_alerta(alerta, es_oscuro)
                 return (QColor("#16253A"), QColor("#E2E8F0")) if es_oscuro else (QColor("#EFF6FF"), QColor("#0F172A"))
             return None
@@ -271,7 +274,9 @@ class SabanaPCView(QWidget):
             es_oscuro = obtener_tema_visual() == "oscuro"
             if col_idx in pers_cols_asc:
                 alerta = row_item.get("cond_alerta", "")
-                if col_idx == 9 and alerta in ("DESCUBIERTO", "RELEVO", "CAMBIO", "ORDENAMIENTO"):
+                if alerta == "ORDENAMIENTO" and col_idx in (7, 9, 12):
+                    return self._color_alerta(alerta, es_oscuro)
+                if col_idx == 9 and alerta in ("DESCUBIERTO", "RELEVO", "CAMBIO"):
                     return self._color_alerta(alerta, es_oscuro)
                 return (QColor("#2B1F16"), QColor("#FDE68A")) if es_oscuro else (QColor("#FFF7ED"), QColor("#0F172A"))
             return None
@@ -499,6 +504,9 @@ class SabanaPCView(QWidget):
         relevos = sum(
             1 for f in (self._filas_desc_all + self._filas_asc_all) if f.get("cond_alerta") == "RELEVO"
         )
+        ords_cnt = sum(
+            1 for f in (self._filas_desc_all + self._filas_asc_all) if f.get("cond_alerta") == "ORDENAMIENTO"
+        )
         self.grp_desc.setTitle(
             f"⬇️ Sábana Descendente — Llegadas a PC ({tr_d} trenes | {self._mostradas_desc}/{len(self._filas_desc_all)} filas)"
         )
@@ -506,7 +514,7 @@ class SabanaPCView(QWidget):
             f"⬆️ Sábana Ascendente — Salidas de PC ({tr_a} trenes | {self._mostradas_asc}/{len(self._filas_asc_all)} filas)"
         )
         self.lbl_resumen.setText(
-            f"Descendente: {tr_d} trenes  |  Ascendente: {tr_a} trenes  |  🔴 Descubiertos: {descub}  |  ⚠️ Relevos: {relevos}"
+            f"Descendente: {tr_d} trenes  |  Ascendente: {tr_a} trenes  |  🔴 Descubiertos: {descub}  |  ⚠️ Relevos: {relevos}  |  📄 Ordenamientos: {ords_cnt}"
         )
         hay_mas = (self._mostradas_desc < len(self._filas_desc_all)) or (self._mostradas_asc < len(self._filas_asc_all))
         self.btn_cargar_mas.setVisible(hay_mas)

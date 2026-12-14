@@ -985,6 +985,7 @@ class ExcelService:
         fill_alerta_desc = PatternFill(start_color="FEE2E2", end_color="FEE2E2", fill_type="solid")
         fill_alerta_rel = PatternFill(start_color="DCFCE7", end_color="DCFCE7", fill_type="solid")
         fill_alerta_cam = PatternFill(start_color="DBEAFE", end_color="DBEAFE", fill_type="solid")
+        fill_alerta_ord = PatternFill(start_color="E0E7FF", end_color="E0E7FF", fill_type="solid")
 
         font_hdr = Font(name="Calibri", size=10, bold=True, color="0F172A")
         font_cell = Font(name="Calibri", size=10, color="111827")
@@ -1093,6 +1094,8 @@ class ExcelService:
                             cell.fill = fill_alerta_rel
                         elif c_i == col_pers_nom and al == "CAMBIO":
                             cell.fill = fill_alerta_cam
+                        elif al == "ORDENAMIENTO" and c_i in (pers_range.start, col_pers_nom, total_cols):
+                            cell.fill = fill_alerta_ord
                         else:
                             cell.fill = pers_row_fill
 

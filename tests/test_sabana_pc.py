@@ -214,3 +214,148 @@ def test_sabana_descendente_y_ascendente_con_cobertura_y_pasajeros(tmp_path: Pat
     ws_a = wb_out["Sábana Ascendente (PC)"]
     assert ws_a["E2"].value == "PARA TREN / HORA EN"
     assert ws_a["H2"].value == "PERSONAL"
+
+
+def test_sabana_refleja_ordenamientos_tramos_ciclo_y_trenes_especiales(tmp_path: Path):
+    """Verifica que los ordenamientos (personal de ciclo, turnos diagramados y trenes especiales) se reflejen en la Sábana."""
+    db, rs, xs = _preparar_entorno(tmp_path)
+    _sembrar_datos_sabana(db)
+
+    # 1. Ordenamiento de personal de CICLO sobre tren diagramado 4030 (DESC) y tren especial 9901 (ASC)
+    rs.crear_ordenamiento(
+        datos={
+            "fecha_emision": "10/12/2026",
+            "hora_emision": "00:05",
+            "legajo_personal": 2003,
+            "nombre_personal": "RELEVO CICLO",
+            "deposito": "PC",
+            "itinerario": "DIC25",
+            "ciclo_o_turno": "CICLO 1",
+            "regimen": "H",
+            "motivo_orden": "Cobertura especial",
+            "observacion_pie": "",
+            "ref_pct": "PC",
+            "emisor": "admin",
+        },
+        tramos=[
+            {
+                "nro_secuencia": 1,
+                "ref": "",
+                "nro_tren": "4030",
+                "origen": "LP",
+                "hora_salida": "23:10",
+                "destino": "PC",
+                "hora_llegada": "00:30",
+                "observaciones": "Auxilio ciclo",
+            },
+            {
+                "nro_secuencia": 2,
+                "ref": "",
+                "nro_tren": "9901",
+                "origen": "PC",
+                "hora_salida": "03:00",
+                "destino": "LLV",
+                "hora_llegada": "03:40",
+                "observaciones": "Tren especial vacío",
+            },
+        ],
+    )
+
+    # 2. Ordenamiento sobre turno diagramado 534 únicamente para tren 7402 (no debe duplicarse ni alterar tren 5307)
+    rs.crear_ordenamiento(
+        datos={
+            "fecha_emision": "10/12/2026",
+            "hora_emision": "03:00",
+            "legajo_personal": 1003,
+            "nombre_personal": "ARES MARCELO",
+            "deposito": "PC",
+            "itinerario": "DIC25",
+            "ciclo_o_turno": "534",
+            "regimen": "H",
+            "motivo_orden": "Refuerzo 7402",
+            "observacion_pie": "",
+            "ref_pct": "PC",
+            "emisor": "admin",
+        },
+        tramos=[
+            {
+                "nro_secuencia": 1,
+                "ref": "",
+                "nro_tren": "7402",
+                "origen": "LLV",
+                "hora_salida": "03:20",
+                "destino": "PC",
+                "hora_llegada": "04:00",
+                "observaciones": "",
+            },
+        ],
+    )
+
+    # Sábana DESC:
+    # - Tren 4030 ahora incluye la fila del ordenamiento de CICLO 1 (enlazada al siguiente tramo 9901 a las 03:00)
+    # - Tren 7402 marca el turno 534 como ORDENAMIENTO sin duplicar fila
+    filas_desc = rs.generar_sabana_pc(
+        fecha_target_iso="2026-12-10",
+        sentido="DESC",
+        tipo_dia="HABIL",
+        itinerarios=["DIC25"],
+    )
+    filas_4030 = [f for f in filas_desc if f["nro_tren"] == "4030"]
+    ords_4030 = [f for f in filas_4030 if f["cond_alerta"] == "ORDENAMIENTO"]
+    assert len(ords_4030) == 1
+    assert ords_4030[0]["cond_turno"] == "CICLO 1"
+    assert "RELEVO CICLO" in ords_4030[0]["cond_nombre"]
+    assert ords_4030[0]["cond_enlace_tren"] == "9901"
+    assert ords_4030[0]["cond_enlace_hora"] == "03:00"
+    assert "PC 0000-0001" in ords_4030[0]["cond_obs"]
+    assert "Cobertura especial" in ords_4030[0]["cond_obs"]
+
+    filas_7402 = [f for f in filas_desc if f["nro_tren"] == "7402"]
+    assert len(filas_7402) == 2  # 534 (ordenamiento) + 736 (guarda), sin duplicar 534
+    f_534 = next(f for f in filas_7402 if f["cond_turno"] == "534")
+    assert f_534["cond_alerta"] == "ORDENAMIENTO"
+    assert "PC 0000-0002" in f_534["cond_obs"]
+
+    # Sábana ASC:
+    # - Incluye tren especial 9901 (03:00) en orden cronológico entre 1321 (00:50) y 5307 (04:34)
+    # - Turno 534 en tren 5307 sigue en estado OK (el ordenamiento solo era para 7402)
+    filas_asc = rs.generar_sabana_pc(
+        fecha_target_iso="2026-12-10",
+        sentido="ASC",
+        tipo_dia="HABIL",
+        itinerarios=["DIC25"],
+    )
+    assert [f["nro_tren"] for f in filas_asc] == ["1321", "9901", "5307", "5307", "1121"]
+    f_9901 = next(f for f in filas_asc if f["nro_tren"] == "9901")
+    assert f_9901["cond_alerta"] == "ORDENAMIENTO"
+    assert f_9901["cond_turno"] == "CICLO 1"
+    assert f_9901["cond_enlace_tren"] == "4030"
+    assert f_9901["cond_enlace_hora"] == "00:30"
+    f_5307_534 = next(f for f in filas_asc if f["nro_tren"] == "5307" and f["cond_turno"] == "534")
+    assert f_5307_534["cond_alerta"] == "OK"
+
+    # Filtro "Solo Ordenamientos"
+    solo_ords_desc = rs.generar_sabana_pc(
+        fecha_target_iso="2026-12-10",
+        sentido="DESC",
+        tipo_dia="HABIL",
+        itinerarios=["DIC25"],
+        solo_condicion="ORDENAMIENTOS",
+    )
+    assert len(solo_ords_desc) == 2
+    assert all(f["cond_alerta"] == "ORDENAMIENTO" for f in solo_ords_desc)
+    assert all(f["tren_display"] == f["nro_tren"] for f in solo_ords_desc)
+
+    # Exportación a Excel resalta ordenamientos con color índigo E0E7FF
+    out_xlsx = tmp_path / "sabana_ords.xlsx"
+    xs.export_sabana_pc(
+        filas_desc=solo_ords_desc,
+        filas_asc=filas_asc,
+        fecha_iso="2026-12-10",
+        tipo_dia="Día Hábil",
+        output_path=str(out_xlsx),
+    )
+    wb_out = openpyxl.load_workbook(out_xlsx)
+    ws_d = wb_out["Sábana Descendente (PC)"]
+    assert ws_d["G4"].fill.start_color.rgb.endswith("E0E7FF")
+
