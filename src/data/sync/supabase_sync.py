@@ -396,12 +396,31 @@ class SupabaseSyncEngine:
                         if t in ("tipos_novedad", "roles", "usuarios", "ciclo_jornadas", "tren_enlaces"):
                             p_limpio.pop("id", None)
 
-                        for col_f in ("fecha_inicio", "fecha_fin", "fecha_cambio", "fecha"):
+                        for col_f in (
+                            "fecha_inicio",
+                            "fecha_fin",
+                            "fecha_cambio",
+                            "fecha",
+                            "fecha_emision",
+                            "fecha_conocimiento",
+                            "fecha_vigencia",
+                            "fecha_desde",
+                            "fecha_hasta",
+                        ):
                             if col_f in p_limpio:
                                 p_limpio[col_f] = normalizar_valor_fecha(p_limpio[col_f])
 
-                        for col_ts in ("registrado_en", "creado_en", "actualizado_en"):
-                            if col_ts in p_limpio and p_limpio[col_ts]:
+                        for col_ts in (
+                            "registrado_en",
+                            "creado_en",
+                            "actualizado_en",
+                            "created_at",
+                            "updated_at",
+                            "deleted_at",
+                            "ultimo_ingreso",
+                            "password_cambiado_en",
+                        ):
+                            if col_ts in p_limpio:
                                 p_limpio[col_ts] = normalizar_valor_timestamp(p_limpio[col_ts])
 
                         if t == "auditoria":

@@ -68,3 +68,39 @@ def test_sync_outbox_sanitizacion_y_resiliencia(tmp_path: Path):
     # y el registro de novedades debe enviarse sanitizado
     assert engine.outbox.contar_pendientes() == 0
     assert mock_http.called
+
+
+def test_sync_outbox_normaliza_fecha_emision_ordenamientos(tmp_path: Path):
+    import json
+
+    db_path = tmp_path / "test_sync_ord.sqlite"
+    db = DatabaseManager(db_path)
+    init_database_schema(db)
+    engine = SupabaseSyncEngine(db, supabase_url="https://test.supabase.co", supabase_key="test-key")
+
+    payload = {
+        "id": 1,
+        "nro_orden": "ORD-2026-0001",
+        "fecha_emision": "14/12/2026",
+        "hora_emision": "13:28",
+        "legajo_personal": 12345,
+        "deleted_at": "",
+    }
+    with db.write_transaction() as conn:
+        conn.execute(
+            """INSERT INTO sync_outbox (tabla, registro_pk, operacion, payload_json, creado_en)
+               VALUES ('ordenamientos', '1', 'INSERT', ?, '2026-12-14 13:28:53');""",
+            (json.dumps(payload),),
+        )
+
+    with patch("src.data.sync.supabase_sync.ejecutar_request_http") as mock_http:
+        mock_http.return_value = (201, b'[{"id": 1}]', {})
+        enviados, _ = engine._ejecutar_sync(solo_push=True)
+
+    assert enviados == 1
+    assert engine.outbox.contar_pendientes() == 0
+    assert mock_http.called
+    sent_body = json.loads(mock_http.call_args.kwargs["data"].decode("utf-8"))
+    assert sent_body[0]["fecha_emision"] == "2026-12-14"
+    assert sent_body[0]["deleted_at"] is None
+
