@@ -692,9 +692,11 @@ class SharedSQLiteSyncEngine:
                         if auto_id and d_loc.get("sync_status") == "pending" and tabla in ("novedades", "cambios_turno", "ordenamientos"):
                             es_mismo = False
                             if tabla == "novedades":
-                                es_mismo = str(d_loc.get("legajo")) == str(r.get("legajo")) and str(d_loc.get("fecha_inicio")) == str(r.get("fecha_inicio"))
+                                from src.data.sync.supabase_sync import normalizar_valor_fecha as _norm_f
+                                es_mismo = str(d_loc.get("legajo")) == str(r.get("legajo")) and _norm_f(d_loc.get("fecha_inicio")) == _norm_f(r.get("fecha_inicio"))
                             elif tabla == "cambios_turno":
-                                es_mismo = str(d_loc.get("legajo_1")) == str(r.get("legajo_1")) and str(d_loc.get("fecha_cambio")) == str(r.get("fecha_cambio"))
+                                from src.data.sync.supabase_sync import normalizar_valor_fecha as _norm_f
+                                es_mismo = str(d_loc.get("legajo_1")) == str(r.get("legajo_1")) and _norm_f(d_loc.get("fecha_cambio")) == _norm_f(r.get("fecha_cambio"))
                             elif tabla == "ordenamientos":
                                 es_mismo = str(d_loc.get("nro_orden")) == str(r.get("nro_orden"))
 

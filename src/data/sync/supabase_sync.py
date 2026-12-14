@@ -609,7 +609,9 @@ class SupabaseSyncEngine:
                                         (r["id"],),
                                     ).fetchone()
                                     if row_loc and row_loc["sync_status"] == "pending":
-                                        if str(row_loc["legajo"]) != str(r["legajo"]) or str(row_loc["fecha_inicio"]) != str(r["fecha_inicio"]):
+                                        f_loc_iso = normalizar_valor_fecha(row_loc["fecha_inicio"])
+                                        f_rem_iso = normalizar_valor_fecha(r["fecha_inicio"])
+                                        if str(row_loc["legajo"]) != str(r["legajo"]) or f_loc_iso != f_rem_iso:
                                             max_id = conn.execute("SELECT COALESCE(MAX(id), 0) FROM novedades;").fetchone()[0]
                                             nuevo_id = max_id + 1
                                             conn.execute("UPDATE novedades SET id = ? WHERE id = ?;", (nuevo_id, r["id"]))
@@ -617,6 +619,13 @@ class SupabaseSyncEngine:
                                             conn.execute("UPDATE sync_outbox SET registro_pk = ? WHERE tabla = 'novedades' AND registro_pk = ?;", (str(nuevo_id), str(r["id"])))
                                         else:
                                             continue
+
+                                    def _a_ddmmyyyy(val: Any) -> str | None:
+                                        iso = normalizar_valor_fecha(val)
+                                        if not iso:
+                                            return None
+                                        p = iso.split("-")
+                                        return f"{p[2]}/{p[1]}/{p[0]}" if len(p) == 3 else str(val)
 
                                     upd_val = r.get("updated_at") or ahora_iso
                                     conn.execute(
@@ -628,7 +637,9 @@ class SupabaseSyncEngine:
                                         (
                                             r["id"], r["registrado_en"], r["legajo"], r.get("apellidos_nombres", ""),
                                             r.get("especialidad", ""), r.get("dotacion", ""), r.get("turnos", ""),
-                                            r.get("franco", ""), r["novedad"], r["fecha_inicio"], r.get("fecha_fin"),
+                                            r.get("franco", ""), r["novedad"],
+                                            _a_ddmmyyyy(r["fecha_inicio"]) or r["fecha_inicio"],
+                                            _a_ddmmyyyy(r.get("fecha_fin")),
                                             r.get("referencia_estacion", ""), r.get("supervisor", ""), r.get("observaciones"),
                                             r.get("usuario_windows"), r.get("usuario_id"), 1 if r.get("activo", True) else 0,
                                             upd_val,

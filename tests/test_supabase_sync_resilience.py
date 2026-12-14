@@ -104,3 +104,89 @@ def test_sync_outbox_normaliza_fecha_emision_ordenamientos(tmp_path: Path):
     assert sent_body[0]["fecha_emision"] == "2026-12-14"
     assert sent_body[0]["deleted_at"] is None
 
+
+def test_turnos_sin_cubrir_deduplica_y_normaliza_fechas(tmp_path: Path):
+    db_path = tmp_path / "test_descubiertos_dedup.sqlite"
+    db = DatabaseManager(db_path)
+    init_database_schema(db)
+    svc = RecordsService(db)
+
+    with db.write_transaction() as conn:
+        conn.execute(
+            """INSERT OR IGNORE INTO tipos_novedad (nombre, exportar_descubierto, activo)
+               VALUES ('Enfermo', 1, 1);"""
+        )
+        # Dos filas duplicadas de la misma novedad con distinto formato de fecha_inicio
+        conn.execute(
+            """INSERT INTO novedades (id, registrado_en, legajo, apellidos_nombres, especialidad, dotacion,
+                                      turnos, franco, novedad, fecha_inicio, fecha_fin, referencia_estacion,
+                                      supervisor, activo)
+               VALUES (10, '2026-10-04 08:00:00', 7995, 'SUAREZ Edgardo Daniel', 'Conductor Electrico', 'PC',
+                       '427', 'Sábado', 'Enfermo', '04/10/2026', '', 'PC', 'SUP', 1);"""
+        )
+        conn.execute(
+            """INSERT INTO novedades (id, registrado_en, legajo, apellidos_nombres, especialidad, dotacion,
+                                      turnos, franco, novedad, fecha_inicio, fecha_fin, referencia_estacion,
+                                      supervisor, activo)
+               VALUES (11, '2026-10-04 08:00:00', 7995, 'SUAREZ Edgardo Daniel', 'Conductor Electrico', 'PC',
+                       '427', 'Sábado', 'Enfermo', '2026-10-04', '', 'PC', 'SUP', 1);"""
+        )
+
+    res = svc.obtener_turnos_sin_cubrir("14/12/2026", dotacion="PC")
+    suarez = [r for r in res if int(r["legajo"]) == 7995]
+    assert len(suarez) == 1
+    assert suarez[0]["fecha_inicio"] == "04/10/2026"
+    assert suarez[0]["fecha_fin"] == "-"
+
+
+def test_supabase_pull_novedad_no_duplica_por_formato_fecha(tmp_path: Path):
+    import json
+
+    db_path = tmp_path / "test_pull_dedup.sqlite"
+    db = DatabaseManager(db_path)
+    init_database_schema(db)
+    engine = SupabaseSyncEngine(db, supabase_url="https://test.supabase.co", supabase_key="test-key")
+
+    with db.write_transaction() as conn:
+        conn.execute(
+            """INSERT INTO novedades (id, registrado_en, legajo, apellidos_nombres, especialidad, dotacion,
+                                      turnos, franco, novedad, fecha_inicio, fecha_fin, referencia_estacion,
+                                      supervisor, activo, sync_status)
+               VALUES (10, '2026-10-04 08:00:00', 7995, 'SUAREZ Edgardo Daniel', 'Conductor Electrico', 'PC',
+                       '427', 'Sábado', 'Enfermo', '04/10/2026', NULL, 'PC', 'SUP', 1, 'pending');"""
+        )
+
+    remoto_novedades = [
+        {
+            "id": 10,
+            "registrado_en": "2026-10-04T08:00:00",
+            "legajo": 7995,
+            "apellidos_nombres": "SUAREZ Edgardo Daniel",
+            "especialidad": "Conductor Electrico",
+            "dotacion": "PC",
+            "turnos": "427",
+            "franco": "Sábado",
+            "novedad": "Enfermo",
+            "fecha_inicio": "2026-10-04",
+            "fecha_fin": None,
+            "referencia_estacion": "PC",
+            "supervisor": "SUP",
+            "activo": True,
+        }
+    ]
+
+    def _fake_http(config, url, method="GET", data=None, headers=None, timeout_sec=15):
+        if "reno_novedades" in url:
+            return (200, json.dumps(remoto_novedades).encode("utf-8"), {})
+        return (200, b"[]", {})
+
+    with patch("src.data.sync.supabase_sync.ejecutar_request_http", side_effect=_fake_http):
+        engine._ejecutar_sync(solo_push=False)
+
+    with db.read_connection() as conn:
+        rows = conn.execute("SELECT id, fecha_inicio FROM novedades WHERE legajo = 7995;").fetchall()
+    assert len(rows) == 1
+    assert rows[0]["id"] == 10
+    assert rows[0]["fecha_inicio"] == "04/10/2026"
+
+

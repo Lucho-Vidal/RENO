@@ -1768,11 +1768,35 @@ class RecordsService:
                     else:
                         item["turno_reemplazado"] = turno_reemplazado
 
+                    item["fecha_inicio"] = f_ini.strftime("%d/%m/%Y")
+                    item["fecha_fin"] = f_fin.strftime("%d/%m/%Y") if f_fin else "-"
+                    item["_dedup_key"] = (
+                        int(item["legajo"]),
+                        str(item.get("novedad") or "").strip().lower(),
+                        f_ini.date(),
+                        f_fin.date() if f_fin else None,
+                    )
+                    item["_dedup_prio"] = (
+                        1 if item.get("cubierto") == "Sí" else 0,
+                        len(tramos),
+                        1 if str(item.get("observaciones") or "").strip() else 0,
+                        int(item.get("id") or 0),
+                    )
                     info_cob = self.calcular_estado_cobertura(fila, tramos)
                     if isinstance(info_cob, dict):
                         item["cobertura_resumen"] = info_cob["resumen"]
                         item["reemplazos_detalle"] = info_cob["detalle"]
                     descubiertos.append(item)
+
+        # Deduplicar novedades equivalentes (ej. duplicadas por sincronización con distinto formato de fecha)
+        unicos_por_clave: Dict[Tuple[Any, ...], Dict[str, Any]] = {}
+        for it in descubiertos:
+            clave = it.pop("_dedup_key")
+            prio = it.pop("_dedup_prio")
+            prev = unicos_por_clave.get(clave)
+            if prev is None or prio > prev[0]:
+                unicos_por_clave[clave] = (prio, it)
+        descubiertos = [par[1] for par in unicos_por_clave.values()]
 
         # Ordenar por hora_toma cronológicamente ascendente (francos o sin hora al final)
         def _hora_toma_sort_key(it: Dict[str, Any]):
